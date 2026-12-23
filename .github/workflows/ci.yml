@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ['main', 'feat/**']
+  pull_request:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-256 safe)
+        run: |
+          TARGET_REF="${{ github.head_ref || github.ref_name }}"
+          git clone --depth=1 --branch "${TARGET_REF}" "https://github.com/${{ github.repository }}.git" .
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & production build
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Run TypeScript engine, schema parity & runtime security tests
+        run: node --test tests/cadEngine.test.ts
+
+      - name: UI accessibility attribute smoke check
+        run: |
+          grep -q 'aria-label=' src/App.tsx
+          grep -q 'aria-pressed=' src/App.tsx
+          grep -q 'role="tablist"' src/App.tsx
+
+      - name: Run Python ML workbench unit tests (stdlib only)
+        run: PYTHONPATH=ml python3 -m unittest discover -s ml/tests -p 'test_*.py' -v
+
+      - name: Enforce golden eval abstention gate & dry-run training/export scripts
+        run: |
+          PYTHONPATH=ml python3 -m lino_ml.eval_harness --eval-file ml/data/golden_eval.jsonl --baselines level0,level1 --report-out /tmp/ci_eval_report.md --min-abstention-recall 0.95
+          PYTHONPATH=ml python3 -m lino_ml.dataset_gen --seed 42 --train-size 30 --val-size 15 --eval-size 15 --output-dir /tmp/lino_ci_data --golden-output /tmp/lino_ci_eval.jsonl
+          PYTHONPATH=ml python3 ml/training/train_qlora.py --config ml/training/configs/qwen3_1_7b_qlora.yaml --train-file /tmp/lino_ci_data/train.jsonl --val-file /tmp/lino_ci_data/val.jsonl --dry-run
+          PYTHONPATH=ml python3 ml/training/export_webllm_and_gguf.py --model-dir /tmp/mock_ckpt --base-model Qwen/Qwen3-1.7B --dry-run

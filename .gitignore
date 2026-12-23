@@ -28,3 +28,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# ML Workbench (reproducible via seed=42; golden_eval.jsonl is committed)
+ml/data/generated/
+ml/outputs/
+ml/checkpoints/
+ml/**/__pycache__/
+.pytest_cache/
+*.pyc

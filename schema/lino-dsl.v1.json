@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lino CAD Command Batch DSL",
+  "schema_version": "1.0.0",
+  "limits": {
+    "maxCommandsPerBatch": 20,
+    "maxCoordAbs": 1000000,
+    "minLineLength": 0.0001,
+    "maxPromptTokensBudget": 600,
+    "maxTextLength": 200,
+    "maxPointsPerPolyline": 256,
+    "maxIdsPerCommand": 100,
+    "maxDigestLayers": 32,
+    "maxDigestPins": 50,
+    "maxScale": 1000,
+    "maxLayerNameLength": 64
+  },
+  "envelope": {
+    "required": [
+      "schema_version",
+      "pack",
+      "intent_summary",
+      "confidence",
+      "abstain_reason",
+      "commands"
+    ],
+    "properties": {
+      "schema_version": { "const": "1.0.0" },
+      "pack": {
+        "enum": ["drafting", "redline", "site_massing", "forma_analysis", "abstain"]
+      },
+      "intent_summary": { "type": "string", "maxLength": 200 },
+      "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+      "abstain_reason": { "type": ["string", "null"], "maxLength": 200 },
+      "commands": { "type": "array", "maxItems": 20 }
+    }
+  },
+  "packs": {
+    "drafting": {
+      "status": "active",
+      "description": "Core 2D CAD primitives, selection, offsets, rigid transforms, layer states, and deletion.",
+      "tools": {
+        "select_entities": {
+          "description": "Query entities by layer, type, length bounds, or text substring.",
+          "args": {
+            "layers": { "type": "array", "items": "string", "required": false },
+            "types": { "type": "array", "items": "EntityType", "required": false },
+            "minLength": { "type": "number", "required": false },
+            "maxLength": { "type": "number", "required": false },
+            "textContains": { "type": "string", "required": false }
+          }
+        },
+        "add_line": {
+          "description": "Create a 2D line segment from p1 to p2 on a layer.",
+          "args": {
+            "p1": { "type": "Point2D", "required": true },
+            "p2": { "type": "Point2D", "required": true },
+            "layer": { "type": "string", "required": true },
+            "dashed": { "type": "boolean", "required": false }
+          }
+        },
+        "add_rect": {
+          "description": "Create a closed axis-aligned rectangle polyline from (x1,y1) to (x2,y2).",
+          "args": {
+            "x1": { "type": "number", "required": true },
+            "y1": { "type": "number", "required": true },
+            "x2": { "type": "number", "required": true },
+            "y2": { "type": "number", "required": true },
+            "layer": { "type": "string", "required": true }
+          }
+        },
+        "add_polyline": {
+          "description": "Create an open or closed 2D polyline with >= 2 vertices.",
+          "args": {
+            "points": { "type": "array", "items": "Point2D", "minItems": 2, "required": true },
+            "closed": { "type": "boolean", "required": true },
+            "layer": { "type": "string", "required": true }
+          }
+        },
+        "add_circle": {
+          "description": "Create a circle with center [x,y] and positive radius.",
+          "args": {
+            "center": { "type": "Point2D", "required": true },
+            "radius": { "type": "number", "exclusiveMinimum": 0, "required": true },
+            "layer": { "type": "string", "required": true }
+          }
+        },
+        "offset_entities": {
+          "description": "Offset selected or layer-matched entities by a positive distance.",
+          "args": {
+            "selector": {
+              "type": "object",
+              "required": true,
+              "properties": ["entityIds", "layer", "types"]
+            },
+            "distance": { "type": "number", "exclusiveMinimum": 0, "required": true },
+            "direction": {
+              "type": "string",
+              "enum": ["outward", "inward", "left", "right"],
+              "required": true
+            },
+            "targetLayer": { "type": "string", "required": false }
+          }
+        },
+        "transform_entities": {
+          "description": "Translate and/or uniformly scale existing entities around their centroid.",
+          "args": {
+            "entityIds": { "type": "array", "items": "string", "minItems": 1, "required": true },
+            "dx": { "type": "number", "required": false },
+            "dy": { "type": "number", "required": false },
+            "scale": { "type": "number", "exclusiveMinimum": 0, "required": false }
+          }
+        },
+        "set_layer_state": {
+          "description": "Update visibility, lock state, or colors for one or more existing layers.",
+          "args": {
+            "layers": { "type": "array", "items": "string", "minItems": 1, "required": true },
+            "visible": { "type": "boolean", "required": false },
+            "locked": { "type": "boolean", "required": false },
+            "colorLight": { "type": "string", "required": false },
+            "colorDark": { "type": "string", "required": false }
+          }
+        },
+        "delete_entities": {
+          "description": "Delete existing entities by ID.",
+          "args": {
+            "entityIds": { "type": "array", "items": "string", "minItems": 1, "required": true }
+          }
+        }
+      }
+    },
+    "redline": {
+      "status": "active",
+      "description": "Manager review pins, status transitions, deletions, summaries, and export prep.",
+      "tools": {
+        "add_review_pin": {
+          "description": "Add a numbered redline review pin at world coordinates (x,y).",
+          "args": {
+            "x": { "type": "number", "required": true },
+            "y": { "type": "number", "required": true },
+            "text": { "type": "string", "maxLength": 200, "required": true },
+            "priority": { "type": "string", "enum": ["high", "medium", "info"], "required": true },
+            "author": { "type": "string", "required": false }
+          }
+        },
+        "update_pin_status": {
+          "description": "Resolve or reopen existing review pins by pin number.",
+          "args": {
+            "pinNumbers": { "type": "array", "items": "integer", "minItems": 1, "required": true },
+            "resolved": { "type": "boolean", "required": true }
+          }
+        },
+        "delete_pins": {
+          "description": "Delete existing review pins by pin number.",
+          "args": {
+            "pinNumbers": { "type": "array", "items": "integer", "minItems": 1, "required": true }
+          }
+        },
+        "summarize_pins": {
+          "description": "Summarize review pins optionally filtering to open pins and grouping by priority.",
+          "args": {
+            "onlyOpen": { "type": "boolean", "required": false },
+            "groupByPriority": { "type": "boolean", "required": false }
+          }
+        },
+        "prepare_export": {
+          "description": "Prepare a local PDF, SVG, or DXF export job with optional pin inclusion and hidden layers.",
+          "args": {
+            "format": { "type": "string", "enum": ["pdf", "svg", "dxf"], "required": true },
+            "includePins": { "type": "boolean", "required": true },
+            "hideLayers": { "type": "array", "items": "string", "required": false }
+          }
+        }
+      }
+    },
+    "site_massing": {
+      "status": "todo",
+      "description": "Phase-2 Autodesk Forma parity stub: parcel boundaries, building masses, setbacks, and site metrics.",
+      "planned_tools": [
+        "set_site_boundary",
+        "add_building_mass",
+        "set_setback",
+        "compute_site_metrics"
+      ],
+      "tools": {}
+    },
+    "forma_analysis": {
+      "status": "todo",
+      "description": "Phase-2 Autodesk Forma parity stub: solar proxy, noise buffer, wind corridor, and utility clash analysis.",
+      "planned_tools": [
+        "run_solar_proxy",
+        "run_noise_buffer",
+        "run_wind_corridor",
+        "run_utility_clash"
+      ],
+      "tools": {}
+    },
+    "abstain": {
+      "status": "active",
+      "description": "Safe abstention envelope when a request is out-of-scope, stubbed (Phase-2 Forma), ambiguous, invalid, or adversarial.",
+      "tools": {}
+    }
+  }
+}

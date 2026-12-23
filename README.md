@@ -1,37 +1,35 @@
 # Lino
 
-> Zero-install, prompt-driven 2D CAD in the browser.  
-> **Drop a DWG. Prompt the change. Export in seconds.**
+> Zero-install, browser-local AEC review, drafting & agentic 2D CAD.  
+> **Drop a DWG. Comment, edit, or run a local AI model. Export in seconds.**
 
-This repository currently contains the **client-side static UI concept mock**, configured to deploy via GitHub Pages at **`https://safadiyazan.github.io/lino/`**.
+Live UI concept mock (GitHub Pages): **`https://safadiyazan.github.io/lino/`**
 
-## What's Included (Mock v0.1)
-- **Precision Minimalism UI** — Light (**Drafting Paper**) and Dark (**Studio Slate**) themes inspired by Google, McKinsey, Autodesk, and Figma.
-- **Interactive 2D Canvas** — Pan (drag), zoom (scroll), click-to-select entities, live `X, Y` coordinate HUD (`JetBrains Mono`, `tabular-nums`).
-- **Layers Drawer & Properties Panel** — Toggle layer visibility and inspect entity handles, types, lengths, and areas.
-- **AI Command Bar (`Cmd/Ctrl + K`)** — Deterministic mock execution with principal-engineer receipts (e.g., offsetting the curb onto `SIDEWALK`, hiding layers, zooming to extents).
-- **Stubbed Architecture with `TODO` Tags**:
-  - [`src/worker/dwgParser.worker.ts`](src/worker/dwgParser.worker.ts) — LibreDWG WASM Web Worker stub
-  - [`src/engine/cadEngine.ts`](src/engine/cadEngine.ts) — `rbush` / `clipper2-js` / Immer engine stub
-  - [`src/engine/exporter.ts`](src/engine/exporter.ts) — DXF / SVG / PDF exporter stub
-  - [`src/services/aiClient.ts`](src/services/aiClient.ts) — BYOK & proxy AI client stub
-  - [`cloudflare/worker.ts`](cloudflare/worker.ts) — Stateless Cloudflare Worker proxy placeholder
+## Architecture Highlights
+- **Precision Minimalism UI** — Light (**Drafting Paper**) & Dark (**Studio Slate**) themes, **Redline / Edit / Agent** modes, clickable review pins, live `.SVG` & print-ready commented `.PDF` export.
+- **Canonical Small-LLM DSL (`schema/lino-dsl.v1.json`)** — Single source of truth for **2 active v1 packs** (`drafting`: 9 tools, `redline`: 5 tools), safe `abstain`, and **2 stubbed Phase-2 Autodesk Forma packs** (`site_massing`, `forma_analysis`).
+- **100% Local Browser AI Seam (`src/engine/`, `src/services/aiClient.ts`)** — Zero-token Level-0 router, sanitized `<SCENE_DATA>` digest (measured P99 = `344` tokens, ceiling `< 600`), fail-closed pre-flight validator, deterministic 2D CAD engine with miter-clamped offsets, and optional **WebLLM (`Qwen3-1.7B` / `Qwen3-4B`, Apache 2.0)** adapter with max-1 self-correction.
+- **Complete ML Workbench (`ml/`)** — Stdlib-only Python dataset generator (1,800 train / 250 val / 150 committed `golden_eval.jsonl` with 2 held-out OOD templates), execution-verified eval harness, optional `MoonshotAI/Kimi-K2.5` offline teacher paraphraser, Unsloth/TRL QLoRA configs, MLC WebLLM + GGUF export scripts, and 1-click Colab notebook.
 
-See [`docs/TODO.md`](docs/TODO.md) for the full Phase 1 & Phase 2 checklist.
+See [`docs/LLM_ARCHITECTURE.md`](docs/LLM_ARCHITECTURE.md) for full trade-offs, threat model, and measured zero-leakage baseline metrics (`level0_keyword`: **24.7%**, `level1_rule_router`: **34.7%** exec match, P99 = `344` tokens), and [`docs/TODO.md`](docs/TODO.md) for Phase 1/2 roadmap items.
 
-## Local Development
+## Local Development & Verification
 
 ```bash
+# Web App & TypeScript Engine
 npm install
-npm run dev
-```
-
-## Build & Typecheck
-
-```bash
 npm run typecheck
 npm run build
+node --test tests/cadEngine.test.ts
+
+# ML Workbench (Python 3.12 stdlib only — zero pip install needed)
+cd ml
+make data      # Reproducible train/val splits (gitignored) + golden_eval.jsonl
+make eval      # Benchmark Level-0 vs Level-1 baselines
+make test      # Run unittest / pytest suite
+make dry-run   # Validate QLoRA trainer, WebLLM/GGUF exporter, and Kimi-K2.5 script
 ```
 
-## GitHub Pages Deployment
-Push to `main` to trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Make sure **Settings → Pages → Source** is set to **GitHub Actions**.
+## GitHub Actions
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — Typecheck, Vite build, Node engine/parity tests, Python ML tests, and dry-run smoke checks (SHA-256 repo safe).
+- [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) — GitHub Pages deploy on push to `main`.
