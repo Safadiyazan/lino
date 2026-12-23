@@ -10,6 +10,7 @@ import {
   Layers,
   Maximize2,
   MessageSquarePlus,
+  Minus,
   Moon,
   MousePointer2,
   PanelLeftClose,
@@ -17,6 +18,7 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  Square,
   Sun,
   Trash2,
   Undo2,
@@ -126,6 +128,8 @@ export default function App() {
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
+  const [editTool, setEditTool] = useState<'select' | 'line' | 'rect'>('select');
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
 
   const dragRef = useRef<{ active: boolean; moved: boolean; startX: number; startY: number; viewX: number; viewY: number }>({
     active: false,
@@ -498,6 +502,63 @@ export default function App() {
       setSelectedId(null);
       return;
     }
+    if (mode === 'edit' && hasOpened && (editTool === 'line' || editTool === 'rect')) {
+      const pt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(-cursorWorld.y * 10) / 10 };
+      if (!drawStart) {
+        setDrawStart(pt);
+        return;
+      }
+      const id = `${editTool}-${Date.now()}`;
+      const handle = `0x${Math.floor(Math.random() * 0xfff)
+        .toString(16)
+        .toUpperCase()
+        .padStart(3, '0')}`;
+      if (editTool === 'line') {
+        const len = Math.hypot(pt.x - drawStart.x, pt.y - drawStart.y).toFixed(1);
+        commitScene((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities,
+            {
+              id,
+              handle,
+              type: 'LINE',
+              layerId: 'CURB',
+              points: [drawStart, pt],
+              strokeWidth: 1.8,
+              lengthLabel: `${len} m`,
+            },
+          ],
+        }));
+      } else {
+        const w = Math.abs(pt.x - drawStart.x);
+        const h = Math.abs(pt.y - drawStart.y);
+        commitScene((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities,
+            {
+              id,
+              handle,
+              type: 'LWPOLYLINE',
+              layerId: 'BUILDING',
+              closed: true,
+              points: [
+                { x: drawStart.x, y: drawStart.y },
+                { x: pt.x, y: drawStart.y },
+                { x: pt.x, y: pt.y },
+                { x: drawStart.x, y: pt.y },
+              ],
+              strokeWidth: 1.6,
+              lengthLabel: `${(2 * (w + h)).toFixed(1)} m`,
+              areaLabel: `${(w * h).toFixed(1)} m²`,
+            },
+          ],
+        }));
+      }
+      setDrawStart(null);
+      return;
+    }
     setSelectedId(null);
   };
 
@@ -715,6 +776,33 @@ export default function App() {
               stroke="#1a73e8"
               strokeWidth="1.4"
               strokeDasharray="2 2"
+            />
+          )}
+
+          {/* Live Line / Rect Rubber-Band Preview */}
+          {mode === 'edit' && drawStart && editTool === 'line' && (
+            <line
+              x1={drawStart.x}
+              y1={drawStart.y}
+              x2={cursorWorld.x}
+              y2={-cursorWorld.y}
+              stroke="var(--interactive-primary)"
+              strokeWidth="1.8"
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {mode === 'edit' && drawStart && editTool === 'rect' && (
+            <rect
+              x={Math.min(drawStart.x, cursorWorld.x)}
+              y={Math.min(drawStart.y, -cursorWorld.y)}
+              width={Math.abs(cursorWorld.x - drawStart.x)}
+              height={Math.abs(-cursorWorld.y - drawStart.y)}
+              fill="rgba(26,115,232,0.08)"
+              stroke="var(--interactive-primary)"
+              strokeWidth="1.6"
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
             />
           )}
         </g>
@@ -1111,6 +1199,60 @@ export default function App() {
             </button>
           </div>
         </aside>
+      )}
+
+      {/* Floating Edit Tool Pill (Select / Line / Rect / Delete) */}
+      {mode === 'edit' && hasOpened && (
+        <div className="edit-toolbar float-surface" role="toolbar" aria-label="Drawing Tools">
+          <button
+            className={`edit-tool-btn ${editTool === 'select' ? 'active' : ''}`}
+            onClick={() => {
+              setEditTool('select');
+              setDrawStart(null);
+            }}
+          >
+            <MousePointer2 size={13} />
+            Select
+          </button>
+          <button
+            className={`edit-tool-btn ${editTool === 'line' ? 'active' : ''}`}
+            onClick={() => {
+              setEditTool('line');
+              setDrawStart(null);
+              setSelectedId(null);
+            }}
+          >
+            <Minus size={13} />
+            Line
+          </button>
+          <button
+            className={`edit-tool-btn ${editTool === 'rect' ? 'active' : ''}`}
+            onClick={() => {
+              setEditTool('rect');
+              setDrawStart(null);
+              setSelectedId(null);
+            }}
+          >
+            <Square size={13} />
+            Rect
+          </button>
+          {selectedId && (
+            <button
+              className="edit-tool-btn"
+              style={{ color: 'var(--signal-err)' }}
+              onClick={() => {
+                commitScene((prev) => ({
+                  ...prev,
+                  entities: prev.entities.filter((e) => e.id !== selectedId),
+                }));
+                setSelectedId(null);
+              }}
+            >
+              <Trash2 size={13} />
+              Delete
+            </button>
+          )}
+        </div>
       )}
 
       {/* Telemetry HUD */}
