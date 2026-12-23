@@ -13,6 +13,7 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -65,6 +66,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
 
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; viewX: number; viewY: number }>({
     active: false,
@@ -75,6 +77,7 @@ export default function App() {
   });
   const [isPanning, setIsPanning] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const commitScene = useCallback(
@@ -413,18 +416,24 @@ export default function App() {
     return null;
   };
 
+  const openLocalFile = (file: File) => {
+    setHasOpened(true);
+    setScene((prev) => ({ ...prev, filename: file.name }));
+    setReceipt({
+      id: String(Date.now()),
+      prompt: `Open: ${file.name}`,
+      summary: `Loaded "${file.name}" locally (0 bytes uploaded). Showing sample geometry — LibreDWG WASM parsing is Phase 1 TODO.`,
+      calls: ['TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()'],
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    });
+  };
+
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
-    setReceipt({
-      id: String(Date.now()),
-      prompt: `Drop: ${file.name}`,
-      summary: `Received "${file.name}" locally (0 bytes uploaded). LibreDWG WASM parsing is stubbed in Phase 1.`,
-      calls: ['TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()'],
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    });
+    openLocalFile(file);
   };
 
   return (
@@ -495,6 +504,54 @@ export default function App() {
         </g>
       </svg>
 
+      {/* Hidden local file picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".dwg,.dxf"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) openLocalFile(file);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Upload-first empty state card (Journey A: Zero-Friction Open) */}
+      {!hasOpened && !dragActive && (
+        <div className="modal-backdrop" style={{ background: 'rgba(5, 28, 44, 0.14)' }}>
+          <div className="modal-card float-surface" style={{ width: 'min(440px, calc(100% - 32px))', textAlign: 'center', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'inline-flex', padding: 10, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--interactive-primary)' }}>
+              <Upload size={20} />
+            </div>
+            <h1 className="modal-title" style={{ fontSize: 18 }}>Drop a DWG or DXF to start</h1>
+            <p className="modal-desc">
+              Parsed 100% locally in your browser — zero bytes of proprietary drawing data leave your machine.
+            </p>
+            <div style={{ display: 'flex', gap: 8, width: '100%', marginTop: 4 }}>
+              <button
+                className="btn-primary"
+                style={{ flex: 1, height: 36 }}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload size={14} />
+                Open .DWG / .DXF
+              </button>
+              <button
+                className="btn-secondary"
+                style={{ flex: 1, height: 36 }}
+                onClick={() => setHasOpened(true)}
+              >
+                Try Sample Drawing
+              </button>
+            </div>
+            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              Concept mock · sample intersection_sample_r2018.dwg
+            </span>
+          </div>
+        </div>
+      )}
+
       {dragActive && (
         <div
           className="modal-backdrop"
@@ -526,6 +583,14 @@ export default function App() {
         </div>
 
         <div className="actions-group">
+          <button
+            className="btn-secondary"
+            title="Open local .DWG or .DXF file"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={13} />
+            Open
+          </button>
           <button
             className="icon-btn"
             title="Undo (Cmd/Ctrl+Z)"
