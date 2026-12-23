@@ -12,6 +12,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
@@ -52,15 +53,18 @@ function LinoEmblem({ isDark }: { isDark: boolean }) {
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [scene, setScene] = useState<SceneGraph>(INITIAL_SAMPLE_SCENE);
+  const [history, setHistory] = useState<SceneGraph[]>([]);
   const [layersOpen, setLayersOpen] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
+  const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
   const [prompt, setPrompt] = useState('');
   const [receipt, setReceipt] = useState<CommandReceipt | null>(null);
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
 
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; viewX: number; viewY: number }>({
     active: false,
@@ -71,6 +75,46 @@ export default function App() {
   });
   const [isPanning, setIsPanning] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  const commitScene = useCallback(
+    (updater: (prev: SceneGraph) => SceneGraph) => {
+      setScene((prev) => {
+        setHistory((h) => [...h.slice(-19), prev]);
+        return updater(prev);
+      });
+    },
+    [],
+  );
+
+  const undo = useCallback(() => {
+    setHistory((h) => {
+      if (h.length === 0) return h;
+      const previous = h[h.length - 1];
+      setScene(previous);
+      setReceipt({
+        id: String(Date.now()),
+        prompt: 'Undo',
+        summary: 'Reverted last transaction.',
+        calls: ['history.undo()'],
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      });
+      return h.slice(0, -1);
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      setViewportSize({ width: rect.width, height: rect.height });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -81,11 +125,14 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         inputRef.current?.focus();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && document.activeElement !== inputRef.current) {
+        e.preventDefault();
+        undo();
       } else if (e.key === 'Escape') {
         setSelectedId(null);
         setExportOpen(false);
       } else if (e.key === 'Delete' && selectedId && document.activeElement !== inputRef.current) {
-        setScene((prev) => ({
+        commitScene((prev) => ({
           ...prev,
           entities: prev.entities.filter((ent) => ent.id !== selectedId),
         }));
@@ -94,7 +141,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId]);
+  }, [selectedId, undo, commitScene]);
 
   const layerMap = useMemo(() => {
     const map = new Map<string, Layer>();
@@ -115,15 +162,19 @@ export default function App() {
     [scene.entities, selectedId],
   );
 
-  const toggleLayer = useCallback((layerId: string) => {
-    setScene((prev) => ({
-      ...prev,
-      layers: prev.layers.map((l) => (l.id === layerId ? { ...l, visible: !l.visible } : l)),
-    }));
-  }, []);
+  const toggleLayer = useCallback(
+    (layerId: string) => {
+      commitScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, visible: !l.visible } : l)),
+      }));
+    },
+    [commitScene],
+  );
 
   const resetDemo = useCallback(() => {
     setScene(INITIAL_SAMPLE_SCENE);
+    setHistory([]);
     setSelectedId(null);
     setView(DEFAULT_VIEW);
     setReceipt(null);
@@ -140,7 +191,7 @@ export default function App() {
       if (lower.includes('offset') || lower.includes('sidewalk')) {
         const alreadyExists = scene.layers.some((l) => l.id === 'SIDEWALK');
         if (!alreadyExists) {
-          setScene((prev) => ({
+          commitScene((prev) => ({
             ...prev,
             layers: [...prev.layers, SIDEWALK_LAYER],
             entities: [...prev.entities, ...SIDEWALK_OFFSET_ENTITIES],
@@ -158,7 +209,7 @@ export default function App() {
           timestamp: now,
         });
       } else if (lower.includes('hide') && (lower.includes('hatch') || lower.includes('anno'))) {
-        setScene((prev) => ({
+        commitScene((prev) => ({
           ...prev,
           layers: prev.layers.map((l) =>
             l.id === 'HATCH' || l.id === 'ANNO' ? { ...l, visible: false } : l,
@@ -172,7 +223,7 @@ export default function App() {
           timestamp: now,
         });
       } else if (lower.includes('show all') || lower.includes('unhide')) {
-        setScene((prev) => ({
+        commitScene((prev) => ({
           ...prev,
           layers: prev.layers.map((l) => ({ ...l, visible: true })),
         }));
@@ -204,7 +255,7 @@ export default function App() {
       }
       setPrompt('');
     },
-    [scene.layers],
+    [scene.layers, commitScene],
   );
 
   const handleExport = async (format: ExportFormat) => {
@@ -362,10 +413,33 @@ export default function App() {
     return null;
   };
 
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    setReceipt({
+      id: String(Date.now()),
+      prompt: `Drop: ${file.name}`,
+      summary: `Received "${file.name}" locally (0 bytes uploaded). LibreDWG WASM parsing is stubbed in Phase 1.`,
+      calls: ['TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()'],
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    });
+  };
+
   return (
-    <div className="lino-shell">
+    <div
+      className="lino-shell"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragActive) setDragActive(true);
+      }}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={handleDrop}
+    >
       {/* Full-bleed Drafting Canvas */}
       <svg
+        ref={svgRef}
         className={`canvas-viewport ${isPanning ? 'panning' : ''}`}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
@@ -413,13 +487,27 @@ export default function App() {
 
         <rect width="100%" height="100%" fill="url(#gridMajor)" />
 
-        <g transform={`translate(${window.innerWidth / 2 + view.x}, ${window.innerHeight / 2 + view.y}) scale(${view.zoom})`}>
+        <g transform={`translate(${viewportSize.width / 2 + view.x}, ${viewportSize.height / 2 + view.y}) scale(${view.zoom})`}>
           {/* Origin crosshair */}
           <line x1="-6" y1="0" x2="6" y2="0" stroke="var(--text-muted)" strokeWidth="0.6" />
           <line x1="0" y1="-6" x2="0" y2="6" stroke="var(--text-muted)" strokeWidth="0.6" />
           {scene.entities.map(renderEntity)}
         </g>
       </svg>
+
+      {dragActive && (
+        <div
+          className="modal-backdrop"
+          style={{ pointerEvents: 'none', border: '2px dashed var(--interactive-primary)' }}
+        >
+          <div className="modal-card float-surface" style={{ alignItems: 'center', textAlign: 'center' }}>
+            <h2 className="modal-title">Drop .DWG or .DXF file</h2>
+            <p className="modal-desc">
+              Stays 100% in browser memory (mock handler — LibreDWG WASM queued in Phase 1).
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Top Header Bar */}
       <header className="top-bar float-surface">
@@ -433,14 +521,26 @@ export default function App() {
           </span>
           <span className="privacy-badge">
             <ShieldCheck size={12} />
-            Local-only · 0 bytes uploaded
+            Concept Mock · Local-only
           </span>
         </div>
 
         <div className="actions-group">
           <button
             className="icon-btn"
+            title="Undo (Cmd/Ctrl+Z)"
+            aria-label="Undo last action"
+            disabled={history.length === 0}
+            style={{ opacity: history.length === 0 ? 0.4 : 1 }}
+            onClick={undo}
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            className="icon-btn"
             title="Toggle Layers"
+            aria-label="Toggle Layers Drawer"
+            aria-pressed={layersOpen}
             onClick={() => setLayersOpen((o) => !o)}
           >
             <Layers size={14} />
