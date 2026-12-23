@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Download,
   Eye,
   EyeOff,
@@ -7,10 +9,12 @@ import {
   Layers,
   Maximize2,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
+  Send,
   ShieldCheck,
   Sun,
-  Terminal,
   Trash2,
   Undo2,
   Upload,
@@ -21,7 +25,7 @@ import {
   SIDEWALK_LAYER,
   SIDEWALK_OFFSET_ENTITIES,
 } from './data/sampleScene';
-import type { CadEntity, CommandReceipt, Layer, SceneGraph } from './types/cad';
+import type { CadEntity, Layer, SceneGraph } from './types/cad';
 import { exportScene, type ExportFormat } from './engine/exporter';
 
 interface ViewState {
@@ -30,13 +34,47 @@ interface ViewState {
   zoom: number;
 }
 
-const DEFAULT_VIEW: ViewState = { x: 0, y: 0, zoom: 2.35 };
+type ProposalType = 'sidewalk' | 'clean_layers' | null;
 
-const QUICK_PROMPTS = [
-  'Offset curb 2.0m outward onto SIDEWALK',
-  'Hide HATCH and ANNOTATION layers',
-  'Show all layers',
-  'Zoom to extents',
+interface AgentStep {
+  label: string;
+  status: 'done' | 'warn';
+}
+
+interface AgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  steps?: AgentStep[];
+  proposal?: {
+    id: string;
+    type: ProposalType;
+    title: string;
+    summary: string;
+    applied?: boolean;
+    discarded?: boolean;
+  };
+  timestamp: string;
+}
+
+const DEFAULT_VIEW: ViewState = { x: 80, y: 12, zoom: 2.05 };
+
+const AGENT_GOALS = [
+  {
+    title: 'Add 2.0m ADA sidewalks & check ROW',
+    desc: 'Offsets 4 curb polylines onto SIDEWALK and previews diff before commit.',
+    prompt: 'Add 2.0m ADA sidewalks along all curb polylines and verify ROW clearance.',
+  },
+  {
+    title: 'Audit utility conflicts',
+    desc: 'Checks C-UTIL-PIPE manholes against proposed curb & building envelopes.',
+    prompt: 'Audit utility pipe and manhole conflicts in the intersection corridor.',
+  },
+  {
+    title: 'Prep clean client presentation sheet',
+    desc: 'Hides noisy HATCH and ANNO layers for executive review or SVG export.',
+    prompt: 'Clean layers for client presentation — hide HATCH and ANNO.',
+  },
 ];
 
 function LinoEmblem({ isDark }: { isDark: boolean }) {
@@ -55,14 +93,15 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [scene, setScene] = useState<SceneGraph>(INITIAL_SAMPLE_SCENE);
   const [history, setHistory] = useState<SceneGraph[]>([]);
+  const [agentOpen, setAgentOpen] = useState(true);
   const [layersOpen, setLayersOpen] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
   const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
   const [prompt, setPrompt] = useState('');
-  const [receipt, setReceipt] = useState<CommandReceipt | null>(null);
-  const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
+  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [pendingProposal, setPendingProposal] = useState<ProposalType>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -79,29 +118,20 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const threadEndRef = useRef<HTMLDivElement>(null);
 
-  const commitScene = useCallback(
-    (updater: (prev: SceneGraph) => SceneGraph) => {
-      setScene((prev) => {
-        setHistory((h) => [...h.slice(-19), prev]);
-        return updater(prev);
-      });
-    },
-    [],
-  );
+  const commitScene = useCallback((updater: (prev: SceneGraph) => SceneGraph) => {
+    setScene((prev) => {
+      setHistory((h) => [...h.slice(-19), prev]);
+      return updater(prev);
+    });
+  }, []);
 
   const undo = useCallback(() => {
     setHistory((h) => {
       if (h.length === 0) return h;
       const previous = h[h.length - 1];
       setScene(previous);
-      setReceipt({
-        id: String(Date.now()),
-        prompt: 'Undo',
-        summary: 'Reverted last transaction.',
-        calls: ['history.undo()'],
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      });
       return h.slice(0, -1);
     });
   }, []);
@@ -124,10 +154,15 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        inputRef.current?.focus();
+        setAgentOpen(true);
+        setTimeout(() => inputRef.current?.focus(), 0);
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && document.activeElement !== inputRef.current) {
         e.preventDefault();
         undo();
@@ -160,10 +195,15 @@ export default function App() {
     return counts;
   }, [scene.entities]);
 
+  const hasSidewalk = useMemo(() => scene.layers.some((l) => l.id === 'SIDEWALK'), [scene.layers]);
+
   const selectedEntity = useMemo(
     () => scene.entities.find((e) => e.id === selectedId) ?? null,
     [scene.entities, selectedId],
   );
+
+  const nowTime = () =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   const toggleLayer = useCallback(
     (layerId: string) => {
@@ -180,86 +220,180 @@ export default function App() {
     setHistory([]);
     setSelectedId(null);
     setView(DEFAULT_VIEW);
-    setReceipt(null);
-    setFlashIds(new Set());
+    setMessages([]);
+    setPendingProposal(null);
   }, []);
 
-  const runMockCommand = useCallback(
-    (raw: string) => {
-      const text = raw.trim();
-      if (!text) return;
-      const lower = text.toLowerCase();
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-      if (lower.includes('offset') || lower.includes('sidewalk')) {
-        const alreadyExists = scene.layers.some((l) => l.id === 'SIDEWALK');
-        if (!alreadyExists) {
-          commitScene((prev) => ({
+  const applyProposal = useCallback(
+    (msgId: string, type: ProposalType) => {
+      if (type === 'sidewalk') {
+        commitScene((prev) => {
+          if (prev.layers.some((l) => l.id === 'SIDEWALK')) return prev;
+          return {
             ...prev,
             layers: [...prev.layers, SIDEWALK_LAYER],
             entities: [...prev.entities, ...SIDEWALK_OFFSET_ENTITIES],
-          }));
-        }
-        setFlashIds(new Set(SIDEWALK_OFFSET_ENTITIES.map((e) => e.id)));
-        setTimeout(() => setFlashIds(new Set()), 700);
-        setReceipt({
-          id: String(Date.now()),
-          prompt: text,
-          summary: alreadyExists
-            ? 'SIDEWALK offset layer already exists (4 polylines).'
-            : 'Offset 2.00m applied to 4 polylines on layer SIDEWALK.',
-          calls: ['offset_entities(layer="C-ROAD-CURB", dist=2.0, target="SIDEWALK")'],
-          timestamp: now,
+          };
         });
-      } else if (lower.includes('hide') && (lower.includes('hatch') || lower.includes('anno'))) {
+      } else if (type === 'clean_layers') {
         commitScene((prev) => ({
           ...prev,
           layers: prev.layers.map((l) =>
             l.id === 'HATCH' || l.id === 'ANNO' ? { ...l, visible: false } : l,
           ),
         }));
-        setReceipt({
-          id: String(Date.now()),
-          prompt: text,
-          summary: 'Hidden layers: A-PATT-HATCH, G-ANNO-TEXT.',
-          calls: ['set_layer_visibility("HATCH", false)', 'set_layer_visibility("ANNO", false)'],
-          timestamp: now,
-        });
+      }
+      setPendingProposal(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId && m.proposal
+            ? { ...m, proposal: { ...m.proposal, applied: true } }
+            : m,
+        ),
+      );
+    },
+    [commitScene],
+  );
+
+  const discardProposal = useCallback((msgId: string) => {
+    setPendingProposal(null);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.proposal
+          ? { ...m, proposal: { ...m.proposal, discarded: true } }
+          : m,
+      ),
+    );
+  }, []);
+
+  const runAgentGoal = useCallback(
+    (raw: string) => {
+      const text = raw.trim();
+      if (!text) return;
+      setHasOpened(true);
+      const lower = text.toLowerCase();
+      const userMsg: AgentMessage = {
+        id: `u-${Date.now()}`,
+        role: 'user',
+        text,
+        timestamp: nowTime(),
+      };
+
+      let assistantMsg: AgentMessage;
+
+      if (lower.includes('sidewalk') || lower.includes('offset') || lower.includes('row')) {
+        setPendingProposal('sidewalk');
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: 'Prepared a deterministic 2.00m outward offset preview across all 4 curb polylines. Review the dashed blue preview on the canvas before committing.',
+          steps: [
+            { label: 'Inspected layer C-ROAD-CURB (4 polylines, 786.4m total)', status: 'done' },
+            { label: 'Computed outward 2.00m offset & checked ROW 64.0m', status: 'done' },
+            { label: 'Staged preview on SIDEWALK (awaiting approval)', status: 'done' },
+          ],
+          proposal: hasSidewalk
+            ? undefined
+            : {
+                id: `p-${Date.now()}`,
+                type: 'sidewalk',
+                title: 'Proposed Diff: +4 LWPOLYLINE on SIDEWALK',
+                summary: 'Clears building setbacks. ADA width 2.00m PASS.',
+              },
+          timestamp: nowTime(),
+        };
+      } else if (lower.includes('utility') || lower.includes('conflict') || lower.includes('audit')) {
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: 'Utility audit complete: C-UTIL-PIPE main (330.0m) clears all 3 building footprints. 2 manholes (0x402, 0x403) sit 14.0m south of the north curb.',
+          steps: [
+            { label: 'Queried C-UTIL-PIPE (1 line, 2 circles)', status: 'done' },
+            { label: 'Checked clearances vs A-BLDG-WALL & C-ROAD-CURB', status: 'done' },
+            { label: '1 advisory: MH-0x402 near eastbound lane edge', status: 'warn' },
+          ],
+          timestamp: nowTime(),
+        };
+      } else if (lower.includes('clean') || lower.includes('hide') || lower.includes('presentation')) {
+        setPendingProposal('clean_layers');
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: 'Ready to declutter the viewport for executive review by hiding A-PATT-HATCH and G-ANNO-TEXT.',
+          steps: [
+            { label: 'Scanned 6 layers for annotation & hatch density', status: 'done' },
+            { label: 'Flagged A-PATT-HATCH (1) and G-ANNO-TEXT (4)', status: 'done' },
+          ],
+          proposal: {
+            id: `p-${Date.now()}`,
+            type: 'clean_layers',
+            title: 'Proposed Diff: Hide 2 annotation layers',
+            summary: 'Preserves curb, centerline, building, and utility vectors.',
+          },
+          timestamp: nowTime(),
+        };
       } else if (lower.includes('show all') || lower.includes('unhide')) {
         commitScene((prev) => ({
           ...prev,
           layers: prev.layers.map((l) => ({ ...l, visible: true })),
         }));
-        setReceipt({
-          id: String(Date.now()),
-          prompt: text,
-          summary: `All ${scene.layers.length} layers set to visible.`,
-          calls: ['set_all_layers_visibility(true)'],
-          timestamp: now,
-        });
-      } else if (lower.includes('zoom') || lower.includes('fit') || lower.includes('extent')) {
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: `Restored visibility across all ${scene.layers.length} layers.`,
+          steps: [{ label: 'set_all_layers_visibility(true)', status: 'done' }],
+          timestamp: nowTime(),
+        };
+      } else if (lower.includes('zoom') || lower.includes('fit')) {
         setView(DEFAULT_VIEW);
-        setReceipt({
-          id: String(Date.now()),
-          prompt: text,
-          summary: 'Camera fitted to drawing extents (350.0m × 240.0m).',
-          calls: ['zoom_to_extents(padding=0.10)'],
-          timestamp: now,
-        });
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: 'Camera fitted to drawing extents (350.0m × 240.0m).',
+          steps: [{ label: 'zoom_to_extents(padding=0.10)', status: 'done' }],
+          timestamp: nowTime(),
+        };
       } else {
-        setReceipt({
-          id: String(Date.now()),
-          prompt: text,
-          summary: 'Mock mode: try offsetting the curb, hiding HATCH/ANNO, or zooming to extents.',
-          calls: ['TODO: wire AI translation in src/services/aiClient.ts'],
-          timestamp: now,
-          isError: true,
-        });
+        assistantMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: 'Concept mock mode: try asking to add 2.0m ADA sidewalks, audit utility conflicts, or clean layers for presentation. (Live LLM routing is stubbed in src/services/aiClient.ts.)',
+          steps: [{ label: 'TODO: connect BYOK / Cloudflare Worker proxy', status: 'warn' }],
+          timestamp: nowTime(),
+        };
       }
+
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setPrompt('');
     },
-    [scene.layers, commitScene],
+    [commitScene, hasSidewalk, scene.layers.length],
   );
+
+  const openLocalFile = (file: File) => {
+    setHasOpened(true);
+    setScene((prev) => ({ ...prev, filename: file.name }));
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}`,
+        role: 'assistant',
+        text: `Loaded "${file.name}" locally in browser memory (0 bytes uploaded). Displaying sample intersection geometry while LibreDWG WASM parsing is stubbed.`,
+        steps: [
+          { label: 'File read locally (no network request)', status: 'done' },
+          { label: 'TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()', status: 'warn' },
+        ],
+        timestamp: nowTime(),
+      },
+    ]);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    openLocalFile(file);
+  };
 
   const handleExport = async (format: ExportFormat) => {
     const msg = await exportScene(scene, format);
@@ -311,40 +445,45 @@ export default function App() {
 
   const isDark = theme === 'dark';
 
-  const renderEntity = (ent: CadEntity) => {
+  const renderEntity = (ent: CadEntity, isPreview = false) => {
     const layer = layerMap.get(ent.layerId);
-    if (!layer || !layer.visible) return null;
+    if (!isPreview && (!layer || !layer.visible)) return null;
 
-    const isSelected = selectedId === ent.id;
-    const stroke = isSelected
+    const isSelected = !isPreview && selectedId === ent.id;
+    const stroke = isPreview
       ? isDark
-        ? '#3B82F6'
+        ? '#60A5FA'
         : '#1A73E8'
-      : isDark
-        ? layer.colorDark
-        : layer.colorLight;
-    const isFlashing = flashIds.has(ent.id);
+      : isSelected
+        ? isDark
+          ? '#3B82F6'
+          : '#1A73E8'
+        : isDark
+          ? layer!.colorDark
+          : layer!.colorLight;
 
-    const commonProps = {
-      onClick: (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setSelectedId(ent.id);
-      },
-      style: { cursor: 'pointer' },
-      className: isFlashing ? 'entity-flash' : undefined,
-    };
+    const commonProps = isPreview
+      ? { className: 'preview-entity' }
+      : {
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            setSelectedId(ent.id);
+          },
+          style: { cursor: 'pointer' },
+        };
 
     if (ent.type === 'LINE' || ent.type === 'LWPOLYLINE') {
       const pts = (ent.points ?? []).map((p) => `${p.x},${p.y}`).join(' ');
+      const dash = isPreview ? '5 4' : ent.dashed ? '6 4' : undefined;
       if (ent.closed) {
         return (
           <polygon
-            key={ent.id}
+            key={isPreview ? `pre-${ent.id}` : ent.id}
             points={pts}
             fill={isSelected ? 'rgba(26,115,232,0.08)' : 'none'}
             stroke={stroke}
             strokeWidth={isSelected ? (ent.strokeWidth ?? 1.5) + 0.9 : ent.strokeWidth ?? 1.5}
-            strokeDasharray={ent.dashed ? '6 4' : undefined}
+            strokeDasharray={dash}
             vectorEffect="non-scaling-stroke"
             {...commonProps}
           />
@@ -352,12 +491,12 @@ export default function App() {
       }
       return (
         <polyline
-          key={ent.id}
+          key={isPreview ? `pre-${ent.id}` : ent.id}
           points={pts}
           fill="none"
           stroke={stroke}
-          strokeWidth={isSelected ? (ent.strokeWidth ?? 1.5) + 0.9 : ent.strokeWidth ?? 1.5}
-          strokeDasharray={ent.dashed ? '6 4' : undefined}
+          strokeWidth={isPreview ? 2.4 : isSelected ? (ent.strokeWidth ?? 1.5) + 0.9 : ent.strokeWidth ?? 1.5}
+          strokeDasharray={dash}
           vectorEffect="non-scaling-stroke"
           {...commonProps}
         />
@@ -416,26 +555,6 @@ export default function App() {
     return null;
   };
 
-  const openLocalFile = (file: File) => {
-    setHasOpened(true);
-    setScene((prev) => ({ ...prev, filename: file.name }));
-    setReceipt({
-      id: String(Date.now()),
-      prompt: `Open: ${file.name}`,
-      summary: `Loaded "${file.name}" locally (0 bytes uploaded). Showing sample geometry — LibreDWG WASM parsing is Phase 1 TODO.`,
-      calls: ['TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()'],
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    });
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setDragActive(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
-    openLocalFile(file);
-  };
-
   return (
     <div
       className="lino-shell"
@@ -446,6 +565,19 @@ export default function App() {
       onDragLeave={() => setDragActive(false)}
       onDrop={handleDrop}
     >
+      {/* Hidden local file picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".dwg,.dxf"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) openLocalFile(file);
+          e.target.value = '';
+        }}
+      />
+
       {/* Full-bleed Drafting Canvas */}
       <svg
         ref={svgRef}
@@ -460,29 +592,13 @@ export default function App() {
       >
         <defs>
           <pattern id="gridMinor" width="16" height="16" patternUnits="userSpaceOnUse">
-            <path
-              d="M 16 0 L 0 0 0 16"
-              fill="none"
-              stroke="var(--surface-grid)"
-              strokeWidth="1"
-            />
+            <path d="M 16 0 L 0 0 0 16" fill="none" stroke="var(--surface-grid)" strokeWidth="1" />
           </pattern>
           <pattern id="gridMajor" width="64" height="64" patternUnits="userSpaceOnUse">
             <rect width="64" height="64" fill="url(#gridMinor)" />
-            <path
-              d="M 64 0 L 0 0 0 64"
-              fill="none"
-              stroke="var(--surface-grid-major)"
-              strokeWidth="1"
-            />
+            <path d="M 64 0 L 0 0 0 64" fill="none" stroke="var(--surface-grid-major)" strokeWidth="1" />
           </pattern>
-          <pattern
-            id="hatchPattern"
-            width="6"
-            height="6"
-            patternTransform="rotate(45 0 0)"
-            patternUnits="userSpaceOnUse"
-          >
+          <pattern id="hatchPattern" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
             <line
               x1="0"
               y1="0"
@@ -497,76 +613,16 @@ export default function App() {
         <rect width="100%" height="100%" fill="url(#gridMajor)" />
 
         <g transform={`translate(${viewportSize.width / 2 + view.x}, ${viewportSize.height / 2 + view.y}) scale(${view.zoom})`}>
-          {/* Origin crosshair */}
           <line x1="-6" y1="0" x2="6" y2="0" stroke="var(--text-muted)" strokeWidth="0.6" />
           <line x1="0" y1="-6" x2="0" y2="6" stroke="var(--text-muted)" strokeWidth="0.6" />
-          {scene.entities.map(renderEntity)}
+          {scene.entities.map((ent) => renderEntity(ent))}
+          {pendingProposal === 'sidewalk' &&
+            !hasSidewalk &&
+            SIDEWALK_OFFSET_ENTITIES.map((ent) => renderEntity(ent, true))}
         </g>
       </svg>
 
-      {/* Hidden local file picker */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".dwg,.dxf"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) openLocalFile(file);
-          e.target.value = '';
-        }}
-      />
-
-      {/* Upload-first empty state card (Journey A: Zero-Friction Open) */}
-      {!hasOpened && !dragActive && (
-        <div className="modal-backdrop" style={{ background: 'rgba(5, 28, 44, 0.14)' }}>
-          <div className="modal-card float-surface" style={{ width: 'min(440px, calc(100% - 32px))', textAlign: 'center', alignItems: 'center', gap: 12 }}>
-            <div style={{ display: 'inline-flex', padding: 10, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--interactive-primary)' }}>
-              <Upload size={20} />
-            </div>
-            <h1 className="modal-title" style={{ fontSize: 18 }}>Drop a DWG or DXF to start</h1>
-            <p className="modal-desc">
-              Parsed 100% locally in your browser — zero bytes of proprietary drawing data leave your machine.
-            </p>
-            <div style={{ display: 'flex', gap: 8, width: '100%', marginTop: 4 }}>
-              <button
-                className="btn-primary"
-                style={{ flex: 1, height: 36 }}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={14} />
-                Open .DWG / .DXF
-              </button>
-              <button
-                className="btn-secondary"
-                style={{ flex: 1, height: 36 }}
-                onClick={() => setHasOpened(true)}
-              >
-                Try Sample Drawing
-              </button>
-            </div>
-            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              Concept mock · sample intersection_sample_r2018.dwg
-            </span>
-          </div>
-        </div>
-      )}
-
-      {dragActive && (
-        <div
-          className="modal-backdrop"
-          style={{ pointerEvents: 'none', border: '2px dashed var(--interactive-primary)' }}
-        >
-          <div className="modal-card float-surface" style={{ alignItems: 'center', textAlign: 'center' }}>
-            <h2 className="modal-title">Drop .DWG or .DXF file</h2>
-            <p className="modal-desc">
-              Stays 100% in browser memory (mock handler — LibreDWG WASM queued in Phase 1).
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Top Header Bar */}
+      {/* Top Bar */}
       <header className="top-bar float-surface">
         <div className="brand-group">
           <LinoEmblem isDark={isDark} />
@@ -583,6 +639,15 @@ export default function App() {
         </div>
 
         <div className="actions-group">
+          <button
+            className="icon-btn"
+            title={agentOpen ? 'Hide Agent Panel' : 'Show Agent Panel'}
+            aria-label="Toggle Agent Panel"
+            aria-pressed={agentOpen}
+            onClick={() => setAgentOpen((o) => !o)}
+          >
+            {agentOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+          </button>
           <button
             className="btn-secondary"
             title="Open local .DWG or .DXF file"
@@ -610,18 +675,10 @@ export default function App() {
           >
             <Layers size={14} />
           </button>
-          <button
-            className="icon-btn"
-            title="Zoom to Extents"
-            onClick={() => setView(DEFAULT_VIEW)}
-          >
+          <button className="icon-btn" title="Zoom to Extents" onClick={() => setView(DEFAULT_VIEW)}>
             <Maximize2 size={14} />
           </button>
-          <button
-            className="icon-btn"
-            title="Reset Mock Scene"
-            onClick={resetDemo}
-          >
+          <button className="icon-btn" title="Reset Demo" onClick={resetDemo}>
             <RotateCcw size={14} />
           </button>
           <button
@@ -644,7 +701,131 @@ export default function App() {
         </div>
       </header>
 
-      {/* Collapsible Layers Drawer */}
+      {/* Left Agentic AEC Workspace Panel */}
+      {agentOpen && (
+        <aside className="agent-panel float-surface" aria-label="Lino AEC Agent">
+          <div className="agent-header">
+            <span className="agent-title">
+              <span className="agent-status-dot" />
+              Lino Agent
+            </span>
+            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              local-first · ⌘K
+            </span>
+          </div>
+
+          <div className="agent-body">
+            <span className="section-label">Agentic AEC Workflows</span>
+            <div className="goal-grid">
+              {AGENT_GOALS.map((g) => (
+                <button key={g.title} className="goal-card" onClick={() => runAgentGoal(g.prompt)}>
+                  <div>
+                    <div className="goal-card-title">{g.title}</div>
+                    <div className="goal-card-desc">{g.desc}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {messages.length > 0 && <span className="section-label" style={{ marginTop: 4 }}>Activity</span>}
+            {messages.map((msg) => (
+              <div key={msg.id} className={`agent-msg ${msg.role}`}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)' }}>
+                  <strong>{msg.role === 'user' ? 'Engineer' : 'Lino Agent'}</strong>
+                  <span className="mono">{msg.timestamp}</span>
+                </div>
+                <div>{msg.text}</div>
+                {msg.steps && (
+                  <div className="step-list">
+                    {msg.steps.map((s) => (
+                      <div key={s.label} className="step-item mono">
+                        {s.status === 'done' ? (
+                          <CheckCircle2 size={11} color="var(--signal-ok)" />
+                        ) : (
+                          <AlertTriangle size={11} color="var(--signal-warn)" />
+                        )}
+                        <span>{s.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {msg.proposal && (
+                  <div className="proposal-card">
+                    <div className="proposal-title">{msg.proposal.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{msg.proposal.summary}</div>
+                    {msg.proposal.applied ? (
+                      <div className="mono" style={{ fontSize: 10, color: 'var(--signal-ok)' }}>
+                        ✓ Applied to canvas (Cmd/Ctrl+Z to undo)
+                      </div>
+                    ) : msg.proposal.discarded ? (
+                      <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                        Discarded
+                      </div>
+                    ) : (
+                      <div className="proposal-actions">
+                        <button
+                          className="btn-primary"
+                          style={{ flex: 1, height: 28, fontSize: 11 }}
+                          onClick={() => applyProposal(msg.id, msg.proposal!.type)}
+                        >
+                          Apply Changes
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          style={{ height: 28, fontSize: 11 }}
+                          onClick={() => discardProposal(msg.id)}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+            <div ref={threadEndRef} />
+          </div>
+
+          <form
+            className="agent-composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              runAgentGoal(prompt);
+            }}
+          >
+            <input
+              ref={inputRef}
+              className="agent-input"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Assign an AEC goal to the agent..."
+            />
+            <button type="submit" className="btn-primary" style={{ height: 32, padding: '0 10px' }} aria-label="Send goal">
+              <Send size={13} />
+            </button>
+          </form>
+        </aside>
+      )}
+
+      {/* Live AEC Metrics Strip (Top Right) */}
+      <div className="metrics-strip">
+        <div className="metric-chip float-surface">
+          <span className="metric-label">ROW Width</span>
+          <span className="metric-value mono">64.0 m</span>
+        </div>
+        <div className="metric-chip float-surface">
+          <span className="metric-label">Sidewalks</span>
+          <span className="metric-value mono" style={{ color: hasSidewalk ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
+            {hasSidewalk ? '2.0 m ✓' : 'Missing'}
+          </span>
+        </div>
+        <div className="metric-chip float-surface">
+          <span className="metric-label">GFA Parcel</span>
+          <span className="metric-value mono">9,392 m²</span>
+        </div>
+      </div>
+
+      {/* Layers Drawer (Right) */}
       {layersOpen && (
         <aside className="layers-drawer float-surface" aria-label="Layers">
           <div className="drawer-header">
@@ -656,12 +837,10 @@ export default function App() {
               <button
                 key={layer.id}
                 className={`layer-row ${layer.visible ? '' : 'hidden-layer'}`}
+                aria-pressed={layer.visible}
                 onClick={() => toggleLayer(layer.id)}
               >
-                <span
-                  className="layer-swatch"
-                  style={{ background: isDark ? layer.colorDark : layer.colorLight }}
-                />
+                <span className="layer-swatch" style={{ background: isDark ? layer.colorDark : layer.colorLight }} />
                 <span className="layer-name mono">{layer.name}</span>
                 <span className="layer-count mono">{entityCounts.get(layer.id) ?? 0}</span>
                 {layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -676,12 +855,7 @@ export default function App() {
         <aside className="props-panel float-surface" aria-label="Entity Properties">
           <div className="drawer-header">
             <span>Properties</span>
-            <button
-              className="icon-btn"
-              style={{ width: 22, height: 22 }}
-              onClick={() => setSelectedId(null)}
-              title="Close"
-            >
+            <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => setSelectedId(null)} title="Close">
               <X size={12} />
             </button>
           </div>
@@ -696,9 +870,7 @@ export default function App() {
             </div>
             <div className="prop-row">
               <span className="prop-label">Layer</span>
-              <span className="prop-value mono">
-                {layerMap.get(selectedEntity.layerId)?.name ?? selectedEntity.layerId}
-              </span>
+              <span className="prop-value mono">{layerMap.get(selectedEntity.layerId)?.name ?? selectedEntity.layerId}</span>
             </div>
             {selectedEntity.lengthLabel && (
               <div className="prop-row">
@@ -716,7 +888,7 @@ export default function App() {
               className="btn-secondary"
               style={{ marginTop: 4, color: 'var(--signal-err)' }}
               onClick={() => {
-                setScene((prev) => ({
+                commitScene((prev) => ({
                   ...prev,
                   entities: prev.entities.filter((e) => e.id !== selectedEntity.id),
                 }));
@@ -730,56 +902,7 @@ export default function App() {
         </aside>
       )}
 
-      {/* Floating Bottom Command Bar */}
-      <div className="command-container">
-        {receipt && (
-          <div className="receipt-pill float-surface">
-            <div className="receipt-header">
-              <span
-                className="receipt-summary"
-                style={{ color: receipt.isError ? 'var(--signal-warn)' : 'var(--signal-ok)' }}
-              >
-                {receipt.summary}
-              </span>
-              <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
-                {receipt.timestamp}
-              </span>
-            </div>
-            <div className="receipt-calls mono">{receipt.calls.join('  ·  ')}</div>
-          </div>
-        )}
-
-        <div className="quick-chips">
-          {QUICK_PROMPTS.map((q) => (
-            <button key={q} className="chip" onClick={() => runMockCommand(q)}>
-              {q}
-            </button>
-          ))}
-        </div>
-
-        <form
-          className="command-bar float-surface"
-          onSubmit={(e) => {
-            e.preventDefault();
-            runMockCommand(prompt);
-          }}
-        >
-          <Terminal size={15} color="var(--interactive-primary)" />
-          <input
-            ref={inputRef}
-            className="command-input"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe an edit, or type / for CAD commands..."
-          />
-          <span className="kbd mono">⌘K</span>
-          <button type="submit" className="btn-primary">
-            Run
-          </button>
-        </form>
-      </div>
-
-      {/* Bottom-Right Coordinate Telemetry HUD */}
+      {/* Telemetry HUD */}
       <div className="hud-telemetry float-surface mono">
         <span>X {cursorWorld.x.toFixed(2)}</span>
         <span>Y {cursorWorld.y.toFixed(2)}</span>
@@ -787,30 +910,62 @@ export default function App() {
         <span style={{ color: 'var(--text-muted)' }}>{Math.round(view.zoom * 100)}%</span>
       </div>
 
-      {/* Export Modal (Mock) */}
+      {/* Upload-first Welcome Card */}
+      {!hasOpened && !dragActive && (
+        <div className="modal-backdrop" style={{ background: 'rgba(5, 28, 44, 0.14)' }}>
+          <div className="modal-card float-surface" style={{ textAlign: 'center', alignItems: 'center', gap: 12 }}>
+            <div style={{ display: 'inline-flex', padding: 10, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--interactive-primary)' }}>
+              <Upload size={20} />
+            </div>
+            <h1 className="modal-title" style={{ fontSize: 18 }}>Drop a DWG or DXF to start</h1>
+            <p className="modal-desc">
+              Agentic 2D AEC workspace running 100% locally in your browser. Zero bytes uploaded — review every AI proposal directly on the canvas before committing.
+            </p>
+            <div style={{ display: 'flex', gap: 8, width: '100%', marginTop: 4 }}>
+              <button className="btn-primary" style={{ flex: 1, height: 36 }} onClick={() => fileInputRef.current?.click()}>
+                <Upload size={14} />
+                Open .DWG / .DXF
+              </button>
+              <button className="btn-secondary" style={{ flex: 1, height: 36 }} onClick={() => setHasOpened(true)}>
+                Try Sample Site
+              </button>
+            </div>
+            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              Concept mock · intersection_sample_r2018.dwg
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Drag Active Overlay */}
+      {dragActive && (
+        <div className="modal-backdrop" style={{ pointerEvents: 'none', border: '2px dashed var(--interactive-primary)' }}>
+          <div className="modal-card float-surface" style={{ alignItems: 'center', textAlign: 'center' }}>
+            <h2 className="modal-title">Drop .DWG or .DXF file</h2>
+            <p className="modal-desc">Stays 100% in browser memory (LibreDWG WASM queued in Phase 1).</p>
+          </div>
+        </div>
+      )}
+
+      {/* Export Modal */}
       {exportOpen && (
         <div className="modal-backdrop" onClick={() => setExportOpen(false)}>
           <div className="modal-card float-surface" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 className="modal-title">Export Drawing</h2>
-              <button
-                className="icon-btn"
-                style={{ width: 26, height: 26 }}
-                onClick={() => setExportOpen(false)}
-              >
+              <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setExportOpen(false)}>
                 <X size={13} />
               </button>
             </div>
             <p className="modal-desc">
-              All exports compile locally in browser memory. Select a target format (mock stub —
-              see <span className="mono">src/engine/exporter.ts</span>).
+              <strong>.SVG</strong> compiles and downloads locally right now. .DXF and .PDF are stubbed in <span className="mono">src/engine/exporter.ts</span>.
             </p>
             <div className="export-options">
               {(['dxf', 'svg', 'pdf'] as ExportFormat[]).map((fmt) => (
                 <button key={fmt} className="export-option" onClick={() => handleExport(fmt)}>
                   <strong className="mono">.{fmt.toUpperCase()}</strong>
                   <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                    {fmt === 'dxf' ? 'CAD R2000' : fmt === 'svg' ? 'Vector' : 'Scaled Print'}
+                    {fmt === 'dxf' ? 'TODO' : fmt === 'svg' ? 'Live' : 'TODO'}
                   </span>
                 </button>
               ))}
