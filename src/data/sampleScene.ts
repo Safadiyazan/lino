@@ -240,6 +240,75 @@ export const SAMPLE_ENTITIES: CadEntity[] = [
     text: 'ROW 64.0m',
     fontSize: 5.5,
   },
+  // Stop bars & crosswalk markings
+  {
+    id: 'stop-w',
+    handle: '0x620',
+    type: 'LINE',
+    layerId: 'CURB',
+    points: [
+      { x: -38, y: 2 },
+      { x: -38, y: 30 },
+    ],
+    strokeWidth: 2.2,
+    lengthLabel: '28.0 m',
+  },
+  {
+    id: 'stop-e',
+    handle: '0x621',
+    type: 'LINE',
+    layerId: 'CURB',
+    points: [
+      { x: 38, y: -30 },
+      { x: 38, y: -2 },
+    ],
+    strokeWidth: 2.2,
+    lengthLabel: '28.0 m',
+  },
+  {
+    id: 'xwalk-w1',
+    handle: '0x622',
+    type: 'LINE',
+    layerId: 'ANNO',
+    points: [
+      { x: -46, y: -28 },
+      { x: -46, y: 28 },
+    ],
+    dashed: true,
+    strokeWidth: 1.0,
+    lengthLabel: '56.0 m',
+  },
+  {
+    id: 'xwalk-e1',
+    handle: '0x623',
+    type: 'LINE',
+    layerId: 'ANNO',
+    points: [
+      { x: 46, y: -28 },
+      { x: 46, y: 28 },
+    ],
+    dashed: true,
+    strokeWidth: 1.0,
+    lengthLabel: '56.0 m',
+  },
+  {
+    id: 'sta-100',
+    handle: '0x624',
+    type: 'TEXT',
+    layerId: 'ANNO',
+    points: [{ x: -122, y: -5 }],
+    text: 'STA 10+00',
+    fontSize: 5.0,
+  },
+  {
+    id: 'sta-200',
+    handle: '0x625',
+    type: 'TEXT',
+    layerId: 'ANNO',
+    points: [{ x: 88, y: -5 }],
+    text: 'STA 12+50',
+    fontSize: 5.0,
+  },
 ];
 
 // Computed mock offset entities revealed when user runs the "offset curb" command
@@ -299,6 +368,42 @@ export const SIDEWALK_OFFSET_ENTITIES: CadEntity[] = [
     ],
     strokeWidth: 2.0,
     lengthLabel: '185.0 m',
+  },
+];
+
+export const INITIAL_REVIEW_PINS = [
+  {
+    id: 'pin-1',
+    number: 1,
+    x: -40,
+    y: -38,
+    author: 'Senior PM',
+    text: 'Widen NW curb return radius to 12.0m for bus turning envelope.',
+    priority: 'high' as const,
+    resolved: false,
+    createdAt: '09:15',
+  },
+  {
+    id: 'pin-2',
+    number: 2,
+    x: -48,
+    y: 18,
+    author: 'Senior PM',
+    text: 'Verify MH-0x402 rim elevation clears the eastbound wheel path.',
+    priority: 'medium' as const,
+    resolved: false,
+    createdAt: '09:18',
+  },
+  {
+    id: 'pin-3',
+    number: 3,
+    x: -102,
+    y: 74,
+    author: 'Lead Architect',
+    text: 'Confirm ADA tactile ramp placement connecting Civic Plaza to crosswalk.',
+    priority: 'info' as const,
+    resolved: false,
+    createdAt: '09:22',
   },
 ];
 

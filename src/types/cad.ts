@@ -53,5 +53,19 @@ export interface CommandReceipt {
   isError?: boolean;
 }
 
+export type WorkspaceMode = 'redline' | 'edit' | 'agent';
+
+export interface ReviewPin {
+  id: string;
+  number: number;
+  x: number;
+  y: number;
+  author: string;
+  text: string;
+  priority: 'high' | 'medium' | 'info';
+  resolved: boolean;
+  createdAt: string;
+}
+
 // TODO: Expand SceneGraph schema to cover ARC angles, MTEXT formatting,
 // INSERT block definitions, and ACI-to-RGB color lookup tables per the TDD.
