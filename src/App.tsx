@@ -526,17 +526,14 @@ export default function App() {
 
     try {
       const buf = await file.arrayBuffer();
-      const { scene: parsed, bounds, totalEntities, truncated } = await parseDwgToScene(buf, file.name);
-      const spanW = bounds ? Math.max(80, bounds.maxX - bounds.minX) : 320;
-      const spanH = bounds ? Math.max(80, bounds.maxY - bounds.minY) : 220;
-      const fitZoom = Math.min(8, Math.max(0.6, Math.min((viewportSize.width * 0.65) / spanW, (viewportSize.height * 0.72) / spanH)));
+      const { scene: parsed, totalEntities, truncated, typeSummary } = await parseDwgToScene(buf, file.name);
       const newSheet: WorkspaceSheet = {
         id: newSheetId,
         code: shortCode,
         title: file.name,
         discipline: 'Imported DWG',
-        scaleLabel: 'FIT',
-        defaultView: { x: 0, y: 0, zoom: Number(fitZoom.toFixed(2)) },
+        scaleLabel: 'AUTO',
+        defaultView: { x: 0, y: 0, zoom: 2.3 },
         scene: parsed,
         pins: [],
       };
@@ -550,16 +547,17 @@ export default function App() {
       setPast([]);
       setFuture([]);
       setMode('edit');
-      const truncNote = truncated ? ` (showing first ${parsed.entities.length} of ${totalEntities} entities)` : '';
+      const truncNote = truncated ? ` (capped at ${parsed.entities.length} of ${totalEntities} raw entities)` : '';
+      const breakdown = typeSummary ? ` Types: ${typeSummary}.` : '';
       setReceipts((prev) => [
         {
           id: String(Date.now()),
           prompt: `Open ${file.name}`,
-          summary: `Decoded "${file.name}" in new sheet tab "${shortCode}" — ${parsed.entities.length} entities across ${parsed.layers.length} layers${truncNote}. 0 bytes uploaded.`,
-          pack: 'drafting',
+          summary: `Decoded "${file.name}" in tab "${shortCode}" — ${parsed.entities.length} drawable entities across ${parsed.layers.length} layers${truncNote}.${breakdown} 0 bytes uploaded.`,
+          pack: parsed.entities.length > 0 ? 'drafting' : 'abstain',
           source: 'local-dwg',
           tokens: 0,
-          ok: true,
+          ok: parsed.entities.length > 0,
           timestamp: nowTime(),
         },
         ...prev.filter((r) => r.id !== loadingId).slice(0, 14),
