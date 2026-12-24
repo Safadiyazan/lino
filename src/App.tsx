@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
+  Circle,
+  Crosshair,
   Download,
   Eye,
   EyeOff,
@@ -14,10 +16,13 @@ import {
   PanelLeftOpen,
   Redo2,
   RotateCcw,
+  Ruler,
   Send,
+  Spline,
   Square,
   Sun,
   Trash2,
+  Type,
   Undo2,
   Upload,
   X,
@@ -112,8 +117,10 @@ export default function App() {
   const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [editTool, setEditTool] = useState<'select' | 'line' | 'rect'>('select');
+  const [editTool, setEditTool] = useState<'select' | 'line' | 'polyline' | 'rect' | 'circle' | 'text' | 'dim'>('select');
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
+  const [polyPoints, setPolyPoints] = useState<{ x: number; y: number }[]>([]);
+  const [orthoMode, setOrthoMode] = useState(false);
 
   const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
   const [draftPinText, setDraftPinText] = useState('');
@@ -398,13 +405,51 @@ export default function App() {
       setSelectedId(null);
       return;
     }
-    if (mode === 'edit' && (editTool === 'line' || editTool === 'rect')) {
-      const pt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
+    if (mode === 'edit' && editTool !== 'select') {
+      const rawPt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
+      const anchor = editTool === 'polyline' ? polyPoints[polyPoints.length - 1] ?? null : drawStart;
+      const pt =
+        orthoMode && anchor
+          ? Math.abs(rawPt.x - anchor.x) >= Math.abs(rawPt.y - anchor.y)
+            ? { x: rawPt.x, y: anchor.y }
+            : { x: anchor.x, y: rawPt.y }
+          : rawPt;
+
+      const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
+      const appendEntities = (newEntities: CadEntity[]) => {
+        setPast((p) => [...p.slice(-19), { scene, pins }]);
+        setFuture([]);
+        setScene((prev) => ({ ...prev, entities: [...prev.entities, ...newEntities] }));
+      };
+
+      if (editTool === 'text') {
+        const label = window.prompt('Enter annotation text:', 'NEW NOTE');
+        if (label && label.trim()) {
+          appendEntities([
+            {
+              id: `txt-${Date.now()}`,
+              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+              type: 'TEXT',
+              layerId: scene.layers.some((l) => l.id === 'ANNO') ? 'ANNO' : defaultLayer,
+              points: [pt],
+              text: label.trim(),
+              fontSize: 4.0,
+            },
+          ]);
+        }
+        return;
+      }
+
+      if (editTool === 'polyline') {
+        setPolyPoints((prev) => [...prev, pt]);
+        return;
+      }
+
       if (!drawStart) {
         setDrawStart(pt);
         return;
       }
-      const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
+
       if (editTool === 'line') {
         runBatch(
           {
@@ -418,7 +463,7 @@ export default function App() {
           'direct-edit',
           `Add line (${drawStart.x},${drawStart.y})->(${pt.x},${pt.y})`,
         );
-      } else {
+      } else if (editTool === 'rect') {
         runBatch(
           {
             schema_version: DSL_VERSION,
@@ -431,6 +476,46 @@ export default function App() {
           'direct-edit',
           `Add rect (${drawStart.x},${drawStart.y})..(${pt.x},${pt.y})`,
         );
+      } else if (editTool === 'circle') {
+        const radius = Math.round(Math.hypot(pt.x - drawStart.x, pt.y - drawStart.y) * 100) / 100;
+        if (radius > 0.2) {
+          appendEntities([
+            {
+              id: `cir-${Date.now()}`,
+              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+              type: 'CIRCLE',
+              layerId: defaultLayer,
+              center: drawStart,
+              radius,
+              strokeWidth: 1.4,
+            },
+          ]);
+        }
+      } else if (editTool === 'dim') {
+        const dist = Math.hypot(pt.x - drawStart.x, pt.y - drawStart.y) / 10;
+        const dimLayer = scene.layers.some((l) => l.id === 'DIMS') ? 'DIMS' : defaultLayer;
+        const midX = (drawStart.x + pt.x) / 2;
+        const midY = (drawStart.y + pt.y) / 2 - 2.5;
+        appendEntities([
+          {
+            id: `dim-ln-${Date.now()}`,
+            handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+            type: 'LINE',
+            layerId: dimLayer,
+            strokeWidth: 0.9,
+            lengthLabel: `${dist.toFixed(2)} m`,
+            points: [drawStart, pt],
+          },
+          {
+            id: `dim-tx-${Date.now()}`,
+            handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+            type: 'TEXT',
+            layerId: dimLayer,
+            points: [{ x: midX - 4, y: midY }],
+            text: `${dist.toFixed(2)} m`,
+            fontSize: 3.4,
+          },
+        ]);
       }
       setDrawStart(null);
       return;
@@ -554,8 +639,30 @@ export default function App() {
           {pendingPinCoords && (
             <circle cx={pendingPinCoords.x} cy={pendingPinCoords.y} r="6" fill="rgba(26,115,232,0.18)" stroke="#1a73e8" strokeWidth="1.2" strokeDasharray="2 2" />
           )}
-          {mode === 'edit' && drawStart && editTool === 'line' && (
-            <line x1={drawStart.x} y1={drawStart.y} x2={cursorWorld.x} y2={cursorWorld.y} stroke="var(--interactive-primary)" strokeWidth="1.6" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          {mode === 'edit' && drawStart && (editTool === 'line' || editTool === 'dim') && (
+            <line x1={drawStart.x} y1={drawStart.y} x2={cursorWorld.x} y2={cursorWorld.y} stroke={editTool === 'dim' ? '#BE123C' : 'var(--interactive-primary)'} strokeWidth="1.6" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          )}
+          {mode === 'edit' && polyPoints.length > 0 && editTool === 'polyline' && (
+            <polyline
+              points={[...polyPoints, cursorWorld].map((p) => `${p.x},${p.y}`).join(' ')}
+              fill="none"
+              stroke="var(--interactive-primary)"
+              strokeWidth="1.6"
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {mode === 'edit' && drawStart && editTool === 'circle' && (
+            <circle
+              cx={drawStart.x}
+              cy={drawStart.y}
+              r={Math.hypot(cursorWorld.x - drawStart.x, cursorWorld.y - drawStart.y)}
+              fill="rgba(26,115,232,0.06)"
+              stroke="var(--interactive-primary)"
+              strokeWidth="1.4"
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
           )}
           {mode === 'edit' && drawStart && editTool === 'rect' && (
             <rect
@@ -946,18 +1053,70 @@ export default function App() {
       <div className="bottom-dock float-surface" role="toolbar" aria-label="Primary Tools">
         {mode === 'edit' && (
           <>
-            <button className={`dock-btn ${editTool === 'select' ? 'active' : ''}`} onClick={() => { setEditTool('select'); setDrawStart(null); }}>
+            <button className={`dock-btn ${editTool === 'select' ? 'active' : ''}`} title="Select (V)" onClick={() => { setEditTool('select'); setDrawStart(null); setPolyPoints([]); }}>
               <MousePointer2 size={12} />
               Select
             </button>
-            <button className={`dock-btn ${editTool === 'line' ? 'active' : ''}`} onClick={() => { setEditTool('line'); setDrawStart(null); setSelectedId(null); }}>
+            <button className={`dock-btn ${editTool === 'line' ? 'active' : ''}`} title="Line (2 clicks)" onClick={() => { setEditTool('line'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
               <Minus size={12} />
               Line
             </button>
-            <button className={`dock-btn ${editTool === 'rect' ? 'active' : ''}`} onClick={() => { setEditTool('rect'); setDrawStart(null); setSelectedId(null); }}>
+            <button className={`dock-btn ${editTool === 'polyline' ? 'active' : ''}`} title="Polyline (click vertices, Finish when done)" onClick={() => { setEditTool('polyline'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
+              <Spline size={12} />
+              Pline
+            </button>
+            <button className={`dock-btn ${editTool === 'rect' ? 'active' : ''}`} title="Rectangle (2 corners)" onClick={() => { setEditTool('rect'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
               <Square size={12} />
               Rect
             </button>
+            <button className={`dock-btn ${editTool === 'circle' ? 'active' : ''}`} title="Circle (center + radius)" onClick={() => { setEditTool('circle'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
+              <Circle size={12} />
+              Circle
+            </button>
+            <button className={`dock-btn ${editTool === 'text' ? 'active' : ''}`} title="Text note" onClick={() => { setEditTool('text'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
+              <Type size={12} />
+              Text
+            </button>
+            <button className={`dock-btn ${editTool === 'dim' ? 'active' : ''}`} title="Linear dimension (2 points)" onClick={() => { setEditTool('dim'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
+              <Ruler size={12} />
+              Dim
+            </button>
+            <button
+              className={`dock-btn ${orthoMode ? 'active' : ''}`}
+              title="Toggle Ortho lock (horizontal/vertical)"
+              onClick={() => setOrthoMode((o) => !o)}
+            >
+              <Crosshair size={12} />
+              Ortho
+            </button>
+            {editTool === 'polyline' && polyPoints.length >= 2 && (
+              <button
+                className="dock-btn active"
+                title="Commit polyline"
+                onClick={() => {
+                  const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
+                  setPast((p) => [...p.slice(-19), { scene, pins }]);
+                  setFuture([]);
+                  setScene((prev) => ({
+                    ...prev,
+                    entities: [
+                      ...prev.entities,
+                      {
+                        id: `pl-${Date.now()}`,
+                        handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+                        type: 'LWPOLYLINE',
+                        layerId: defaultLayer,
+                        points: polyPoints,
+                        strokeWidth: 1.5,
+                      },
+                    ],
+                  }));
+                  setPolyPoints([]);
+                }}
+              >
+                Finish ({polyPoints.length})
+              </button>
+            )}
           </>
         )}
         {mode === 'redline' && (
