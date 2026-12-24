@@ -43,6 +43,7 @@ const LAYER_PALETTE_DARK = [
 
 interface CachedBlockRecord {
   name?: string;
+  handle?: string;
   basePoint?: { x?: number; y?: number };
   entities?: DwgEntity[];
 }
@@ -195,6 +196,46 @@ export interface DwgParseResult {
  * Expands INSERT blocks recursively, normalizes bounds using outlier-resistant
  * quantiles, and enforces contrast-safe layer colors.
  */
+function bulgedPoints(
+  vs: Array<{ x: number; y: number; bulge?: number }>,
+  closed: boolean,
+  m: Matrix2D,
+): Point2D[] {
+  const out: Point2D[] = [];
+  const n = closed ? vs.length : vs.length - 1;
+  for (let i = 0; i < n; i++) {
+    const p = vs[i];
+    const q = vs[(i + 1) % vs.length];
+    if (!isFinitePoint(p) || !isFinitePoint(q)) continue;
+    out.push(applyMatrixToSvg(p.x, p.y, m));
+    const b = p.bulge ?? 0;
+    if (Math.abs(b) > 1e-6) {
+      const th = 4 * Math.atan(b);
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      const sinHalf = Math.sin(th / 2);
+      if (d > 1e-6 && Math.abs(sinHalf) > 1e-6) {
+        const r = d / (2 * sinHalf);
+        const mx = (p.x + q.x) / 2;
+        const my = (p.y + q.y) / 2;
+        const h = r * Math.cos(th / 2);
+        const nx = -(q.y - p.y) / d;
+        const ny = (q.x - p.x) / d;
+        const cx = mx + nx * h;
+        const cy = my + ny * h;
+        const a0 = Math.atan2(p.y - cy, p.x - cx);
+        const R = Math.abs(r);
+        for (let k = 1; k < 8; k++) {
+          const a = a0 + (th * k) / 8;
+          out.push(applyMatrixToSvg(cx + R * Math.cos(a), cy + R * Math.sin(a), m));
+        }
+      }
+    }
+  }
+  const last = vs[closed ? 0 : vs.length - 1];
+  if (isFinitePoint(last)) out.push(applyMatrixToSvg(last.x, last.y, m));
+  return out;
+}
+
 export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Promise<DwgParseResult> {
   const { instance, dwgFileType } = await getLibreDwg();
   const dwgPtr = instance.dwg_read_data(buffer, dwgFileType);
@@ -210,6 +251,9 @@ export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Pr
   }
 
   const rawList = db.entities ?? [];
+  const modelSpaceHandle = db.tables?.BLOCK_RECORD?.entries?.find(
+    (b) => b?.name && /^\*model_space$/i.test(b.name),
+  )?.handle;
   const typeCounts = new Map<string, number>();
   for (const ent of rawList) {
     if (!ent?.type) continue;
@@ -343,10 +387,8 @@ export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Pr
         }
       } else if (type === 'LWPOLYLINE') {
         const poly = ent as DwgLWPolylineEntity;
-        const pts: Point2D[] = [];
-        for (const v of poly.vertices ?? []) {
-          if (isFinitePoint(v)) pts.push(applyMatrixToSvg(v.x, v.y, m));
-        }
+        const closed = Boolean((poly.flag ?? 0) & 1);
+        const pts = poly.vertices?.length ? bulgedPoints(poly.vertices, closed, m) : [];
         if (pts.length >= 2) {
           out.push({
             id,
@@ -354,16 +396,14 @@ export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Pr
             type: 'LWPOLYLINE',
             layerId,
             points: pts,
-            closed: Boolean((poly.flag ?? 0) & 1),
+            closed,
             strokeWidth: 1.3,
           });
         }
       } else if (type === 'POLYLINE2D' || type === 'POLYLINE3D' || type === 'POLYLINE') {
         const poly = ent as DwgPolyline2dEntity | DwgPolyline3dEntity;
-        const pts: Point2D[] = [];
-        for (const v of poly.vertices ?? []) {
-          if (isFinitePoint(v)) pts.push(applyMatrixToSvg(v.x, v.y, m));
-        }
+        const closed = Boolean((poly.flag ?? 0) & 1);
+        const pts = poly.vertices?.length ? bulgedPoints(poly.vertices, closed, m) : [];
         if (pts.length >= 2) {
           out.push({
             id,
@@ -371,7 +411,7 @@ export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Pr
             type: 'LWPOLYLINE',
             layerId,
             points: pts,
-            closed: Boolean((poly.flag ?? 0) & 1),
+            closed,
             strokeWidth: 1.3,
           });
         }
@@ -487,7 +527,10 @@ export async function parseDwgToScene(buffer: ArrayBuffer, filename: string): Pr
     };
 
     for (const ent of rawList) {
-      if (!includePaperSpace && ent?.isInPaperSpace) continue;
+      if (!includePaperSpace) {
+        if (ent?.isInPaperSpace) continue;
+        if (modelSpaceHandle && ent?.ownerBlockRecordSoftId && ent.ownerBlockRecordSoftId !== modelSpaceHandle) continue;
+      }
       visit(ent, IDENTITY, 0, ent?.layer ?? '0');
       if (out.length >= MAX_RENDER_ENTITIES) {
         truncated = true;
