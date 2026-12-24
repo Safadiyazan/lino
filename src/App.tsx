@@ -7,6 +7,8 @@ import {
   Download,
   Eye,
   EyeOff,
+  Hand,
+  Lock,
   Maximize2,
   MessageSquarePlus,
   Minus,
@@ -14,6 +16,7 @@ import {
   MousePointer2,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Redo2,
   RotateCcw,
   Ruler,
@@ -24,16 +27,20 @@ import {
   Trash2,
   Type,
   Undo2,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
 import { AEC_SHEETS, type AecSheet } from './data/aecSheets.ts';
 import { executeCommandBatch } from './engine/cadEngine.ts';
 import { DSL_VERSION, type LinoCommandBatch } from './engine/dslSchema.ts';
+import { parseDxfToScene } from './engine/dxfParser.ts';
 import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
 import { applyOrtho, findObjectSnap, getEntityGrips, type SnapResult } from './engine/snaps.ts';
 import { LinoAgentRuntime } from './services/aiClient.ts';
-import type { CadEntity, Layer, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
+import type { CadEntity, Layer, Point2D, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
+
+type WorkspaceSheet = Omit<AecSheet, 'id'> & { id: string };
 
 interface ViewState {
   x: number;
@@ -88,45 +95,104 @@ function pinColor(pin: ReviewPin): string {
   return '#1a73e8';
 }
 
+interface BBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function getEntityBounds(ent: CadEntity): BBox | null {
+  if (ent.type === 'CIRCLE' && ent.center && typeof ent.radius === 'number') {
+    return {
+      minX: ent.center.x - ent.radius,
+      minY: ent.center.y - ent.radius,
+      maxX: ent.center.x + ent.radius,
+      maxY: ent.center.y + ent.radius,
+    };
+  }
+  const pts = ent.points ?? [];
+  if (pts.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  if (ent.type === 'TEXT') {
+    const w = Math.max(8, (ent.text?.length ?? 2) * (ent.fontSize ?? 4) * 0.6);
+    const h = ent.fontSize ?? 4;
+    return { minX, minY: minY - h, maxX: minX + w, maxY: minY + 1 };
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function expandGroupIds(scene: SceneGraph, seedIds: string[]): Set<string> {
+  const result = new Set(seedIds);
+  const groups = new Set<string>();
+  for (const ent of scene.entities) {
+    if (result.has(ent.id) && ent.groupId) groups.add(ent.groupId);
+  }
+  if (groups.size > 0) {
+    for (const ent of scene.entities) {
+      if (ent.groupId && groups.has(ent.groupId)) result.add(ent.id);
+    }
+  }
+  return result;
+}
+
 export default function App() {
   const initialSheet = AEC_SHEETS[0];
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [sheetId, setSheetId] = useState<AecSheet['id']>(initialSheet.id);
-  const [mode, setMode] = useState<WorkspaceMode>('redline');
+  const [sheets, setSheets] = useState<WorkspaceSheet[]>(AEC_SHEETS);
+  const [sheetId, setSheetId] = useState<string>(initialSheet.id);
+  const [mode, setMode] = useState<WorkspaceMode>('edit');
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [agentOpen, setAgentOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'info'>('layers');
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>({
-    projectName: 'Villa Olive — New Single-Family Residence',
-    projectNumber: 'PRJ-2026-042',
-    clientName: 'Private Residential Client',
-    drawerName: 'Y. Safadi, Arch.',
-    reviewerName: 'M. Haddad, PE',
-    revision: 'Rev 1.2',
+    projectName: 'Residential House Plan',
+    projectNumber: 'PRJ-001',
+    clientName: 'John Doe',
+    drawerName: 'John Doe',
+    reviewerName: 'Jane Doe',
+    revision: 'Rev 1.0',
     issueDate: new Date().toISOString().slice(0, 10),
     sheetScale: initialSheet.scaleLabel,
     paperSize: 'ISO A3 Landscape',
-    status: 'For Permit Submission',
+    status: 'For Review',
   });
   const [showUploadPill, setShowUploadPill] = useState(true);
 
   const [scene, setScene] = useState<SceneGraph>(initialSheet.scene);
+  const [activeLayerId, setActiveLayerId] = useState<string>(initialSheet.scene.layers[0]?.id ?? 'ANNO');
   const [pins, setPins] = useState<ReviewPin[]>(initialSheet.pins);
   const [past, setPast] = useState<Snapshot[]>([]);
   const [future, setFuture] = useState<Snapshot[]>([]);
 
   const [view, setView] = useState<ViewState>(initialSheet.defaultView);
   const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
-  const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [editTool, setEditTool] = useState<'select' | 'line' | 'polyline' | 'rect' | 'circle' | 'text' | 'dim'>('select');
-  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
-  const [polyPoints, setPolyPoints] = useState<{ x: number; y: number }[]>([]);
+  const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedId = selectedIds[0] ?? null;
+  const setSelectedId = useCallback((id: string | null) => setSelectedIds(id ? [id] : []), []);
+
+  const [editTool, setEditTool] = useState<'select' | 'pan' | 'line' | 'polyline' | 'rect' | 'circle' | 'text' | 'dim'>('select');
+  const [drawStart, setDrawStart] = useState<Point2D | null>(null);
+  const [polyPoints, setPolyPoints] = useState<Point2D[]>([]);
   const [orthoMode, setOrthoMode] = useState(false);
   const [osnapEnabled, setOsnapEnabled] = useState(true);
   const [activeSnap, setActiveSnap] = useState<SnapResult | null>(null);
   const [draggingGrip, setDraggingGrip] = useState<{ entityId: string; pointIndex: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ start: Point2D; current: Point2D } | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
+
+  const dragEntitiesRef = useRef<{ active: boolean; lastWorld: Point2D; moved: boolean } | null>(null);
 
   const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
   const [draftPinText, setDraftPinText] = useState('');
@@ -149,7 +215,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptInputRef = useRef<HTMLInputElement>(null);
 
-  const activeSheet = useMemo(() => AEC_SHEETS.find((s) => s.id === sheetId) ?? AEC_SHEETS[0], [sheetId]);
+  const activeSheet = useMemo(() => sheets.find((s) => s.id === sheetId) ?? sheets[0], [sheets, sheetId]);
 
   const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -184,26 +250,32 @@ export default function App() {
         ...prev.slice(0, 14),
       ]);
       if (res.exportJob) {
-        exportScene(res.scene, res.exportJob.format, res.exportJob.includePins ? res.pins : []).then(setExportMessage);
+        exportScene(res.scene, res.exportJob.format, res.exportJob.includePins ? res.pins : [], projectMeta).then(setExportMessage);
       }
       return res;
     },
-    [scene, pins, pushSnapshot],
+    [scene, pins, pushSnapshot, projectMeta],
   );
 
-  const switchSheet = useCallback((id: AecSheet['id']) => {
-    const next = AEC_SHEETS.find((s) => s.id === id);
-    if (!next) return;
-    setSheetId(id);
-    setScene(next.scene);
-    setPins(next.pins);
-    setView(next.defaultView);
-    setPast([]);
-    setFuture([]);
-    setSelectedId(null);
-    setDrawStart(null);
-    setPendingPinCoords(null);
-  }, []);
+  const switchSheet = useCallback(
+    (id: string) => {
+      const next = sheets.find((s) => s.id === id);
+      if (!next) return;
+      setSheetId(id);
+      setScene(next.scene);
+      setActiveLayerId(next.scene.layers[0]?.id ?? 'ANNO');
+      setPins(next.pins);
+      setView(next.defaultView);
+      setPast([]);
+      setFuture([]);
+      setSelectedIds([]);
+      setDrawStart(null);
+      setPolyPoints([]);
+      setPendingPinCoords(null);
+      setContextMenu(null);
+    },
+    [sheets],
+  );
 
   const undo = useCallback(() => {
     setPast((p) => {
@@ -261,8 +333,12 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const inInput = document.activeElement?.tagName === 'INPUT';
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const tag = document.activeElement?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.code === 'Space' && !inInput) {
+        e.preventDefault();
+        setSpacePressed(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setMode('agent');
         setDrawerOpen(true);
@@ -273,29 +349,42 @@ export default function App() {
         if (e.shiftKey) redo();
         else undo();
       } else if (e.key === 'Escape') {
-        setSelectedId(null);
+        setSelectedIds([]);
         setDrawStart(null);
+        setPolyPoints([]);
+        setMarquee(null);
         setPendingPinCoords(null);
+        setContextMenu(null);
         setExportOpen(false);
-      } else if (e.key === 'Delete' && selectedId && !inInput) {
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0 && !inInput) {
+        e.preventDefault();
+        const expanded = expandGroupIds(scene, selectedIds);
+        const ids = Array.from(expanded);
         runBatch(
           {
             schema_version: DSL_VERSION,
             pack: 'drafting',
-            intent_summary: `Delete ${selectedId}`,
+            intent_summary: `Delete ${ids.length} element(s)`,
             confidence: 1,
             abstain_reason: null,
-            commands: [{ tool: 'delete_entities', args: { entityIds: [selectedId] } }],
+            commands: [{ tool: 'delete_entities', args: { entityIds: ids } }],
           },
           'direct-edit',
-          `Delete ${selectedId}`,
+          `Delete ${ids.length} element(s)`,
         );
-        setSelectedId(null);
+        setSelectedIds([]);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, undo, redo, runBatch]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [selectedIds, scene, undo, redo, runBatch]);
 
   const layerMap = useMemo(() => new Map<string, Layer>(scene.layers.map((l) => [l.id, l])), [scene.layers]);
   const entityCounts = useMemo(() => {
@@ -352,16 +441,111 @@ export default function App() {
     setPendingPinCoords(null);
   };
 
-  const openLocalFile = (file: File) => {
+  const openLocalFile = async (file: File) => {
     setShowUploadPill(false);
     setDrawerOpen(true);
     setAgentOpen(true);
-    setScene((prev) => ({ ...prev, filename: file.name }));
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const newSheetId = `U-${Date.now()}`;
+    const shortCode = file.name.replace(/\.(dwg|dxf)$/i, '').slice(0, 10) || 'IMPORT';
+
+    if (ext === 'dxf') {
+      try {
+        const text = await file.text();
+        const { scene: parsed, bounds } = parseDxfToScene(text, file.name);
+        const spanW = bounds ? Math.max(80, bounds.maxX - bounds.minX) : 320;
+        const spanH = bounds ? Math.max(80, bounds.maxY - bounds.minY) : 220;
+        const fitZoom = Math.min(8, Math.max(0.6, Math.min((viewportSize.width * 0.65) / spanW, (viewportSize.height * 0.72) / spanH)));
+        const newSheet: WorkspaceSheet = {
+          id: newSheetId,
+          code: shortCode,
+          title: file.name,
+          discipline: 'Imported DXF',
+          scaleLabel: 'FIT',
+          defaultView: { x: 0, y: 0, zoom: Number(fitZoom.toFixed(2)) },
+          scene: parsed,
+          pins: [],
+        };
+        setSheets((prev) => [...prev, newSheet]);
+        setSheetId(newSheetId);
+        setScene(parsed);
+        setActiveLayerId(parsed.layers[0]?.id ?? '0');
+        setPins([]);
+        setSelectedIds([]);
+        setView(newSheet.defaultView);
+        setPast([]);
+        setFuture([]);
+        setMode('edit');
+        setReceipts((prev) => [
+          {
+            id: String(Date.now()),
+            prompt: `Open ${file.name}`,
+            summary: `Opened "${file.name}" in new sheet tab "${shortCode}" (${parsed.entities.length} entities, ${parsed.layers.length} layers parsed locally; 0 bytes uploaded).`,
+            pack: 'drafting',
+            source: 'local-dxf',
+            tokens: 0,
+            ok: true,
+            timestamp: nowTime(),
+          },
+          ...prev.slice(0, 14),
+        ]);
+      } catch (err) {
+        setReceipts((prev) => [
+          {
+            id: String(Date.now()),
+            prompt: `Open ${file.name}`,
+            summary: `Could not parse "${file.name}": ${err instanceof Error ? err.message : 'invalid DXF syntax'}.`,
+            pack: 'abstain',
+            source: 'local-dxf',
+            tokens: 0,
+            ok: false,
+            timestamp: nowTime(),
+          },
+          ...prev.slice(0, 14),
+        ]);
+      }
+      return;
+    }
+
+    // Binary .DWG fallback: open a fresh editable sheet tab so user immediately gets a new window/tab
+    const starterScene: SceneGraph = {
+      filename: file.name,
+      units: 'm',
+      layers: [
+        { id: 'WALL_EXT', name: 'A-WALL-EXTR', colorLight: '#0F172A', colorDark: '#F1F5F9', visible: true, lineWeight: 2.0, lineType: 'solid' },
+        { id: 'DIMS', name: 'A-ANNO-DIMS', colorLight: '#BE123C', colorDark: '#FB7185', visible: true, lineWeight: 1.0, lineType: 'solid' },
+        { id: 'ANNO', name: 'G-ANNO-TEXT', colorLight: '#475569', colorDark: '#CBD5E1', visible: true, lineWeight: 1.0, lineType: 'solid' },
+      ],
+      entities: [
+        { id: `imp-border-${Date.now()}`, handle: '0x001', type: 'LWPOLYLINE', layerId: 'ANNO', closed: true, strokeWidth: 0.9, points: [{ x: -160, y: -100 }, { x: 160, y: -100 }, { x: 160, y: 100 }, { x: -160, y: 100 }] },
+        { id: `imp-note-${Date.now()}`, handle: '0x002', type: 'TEXT', layerId: 'ANNO', points: [{ x: -145, y: 0 }], text: `${file.name} — binary .DWG requires a server/WASM decoder. Export as .DXF for full vector import.`, fontSize: 4.5 },
+      ],
+    };
+    const newSheet: WorkspaceSheet = {
+      id: newSheetId,
+      code: shortCode,
+      title: file.name,
+      discipline: 'New DWG Tab',
+      scaleLabel: '1:100',
+      defaultView: { x: 0, y: 0, zoom: 2.2 },
+      scene: starterScene,
+      pins: [],
+    };
+    setSheets((prev) => [...prev, newSheet]);
+    setSheetId(newSheetId);
+    setScene(starterScene);
+    setActiveLayerId('WALL_EXT');
+    setPins([]);
+    setSelectedIds([]);
+    setView(newSheet.defaultView);
+    setPast([]);
+    setFuture([]);
+    setMode('edit');
     setReceipts((prev) => [
       {
         id: String(Date.now()),
         prompt: `Open ${file.name}`,
-        summary: `Opened "${file.name}" locally (0 bytes uploaded). Showing ${activeSheet.code} preview; binary WASM parser is queued in Phase 1.`,
+        summary: `Opened new sheet tab "${shortCode}" for "${file.name}" (0 bytes uploaded). Binary .DWG vector decoding requires a WASM/server converter; save as ASCII .DXF for full geometry import, or draw directly on this sheet.`,
         pack: 'abstain',
         source: 'local-io',
         tokens: 0,
@@ -378,10 +562,26 @@ export default function App() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button === 2) return;
     if (e.button !== 0 && e.button !== 1) return;
-    dragRef.current = { active: true, moved: false, startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y };
-    setIsPanning(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    setContextMenu(null);
+
+    const shouldPan = e.button === 1 || spacePressed || mode !== 'edit' || editTool === 'pan';
+    if (shouldPan) {
+      dragRef.current = { active: true, moved: false, startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y };
+      setIsPanning(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (mode === 'edit' && editTool === 'select') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const cx = e.clientX - rect.left - rect.width / 2;
+      const cy = e.clientY - rect.top - rect.height / 2;
+      const worldPt = { x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom };
+      setMarquee({ start: worldPt, current: worldPt });
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -393,7 +593,7 @@ export default function App() {
     // OSNAP detection (hold Alt to temporarily bypass snaps)
     const tolerance = Math.max(4, 14 / view.zoom);
     const snap =
-      mode === 'edit' && osnapEnabled && !e.altKey
+      mode === 'edit' && osnapEnabled && !e.altKey && !marquee && !dragEntitiesRef.current?.active
         ? findObjectSnap(rawWorld, scene, tolerance, draggingGrip?.entityId ?? null)
         : null;
     setActiveSnap(snap);
@@ -423,6 +623,35 @@ export default function App() {
       return;
     }
 
+    // Drag-to-move selected entities (and linked groupId items such as dimension line + text)
+    if (dragEntitiesRef.current?.active) {
+      const dx = rawWorld.x - dragEntitiesRef.current.lastWorld.x;
+      const dy = rawWorld.y - dragEntitiesRef.current.lastWorld.y;
+      if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) {
+        dragEntitiesRef.current.moved = true;
+        dragEntitiesRef.current.lastWorld = rawWorld;
+        const movingSet = expandGroupIds(scene, selectedIds);
+        setScene((prev) => ({
+          ...prev,
+          entities: prev.entities.map((ent) => {
+            if (!movingSet.has(ent.id)) return ent;
+            return {
+              ...ent,
+              center: ent.center ? { x: Math.round((ent.center.x + dx) * 100) / 100, y: Math.round((ent.center.y + dy) * 100) / 100 } : undefined,
+              points: ent.points?.map((p) => ({ x: Math.round((p.x + dx) * 100) / 100, y: Math.round((p.y + dy) * 100) / 100 })),
+            };
+          }),
+        }));
+      }
+      return;
+    }
+
+    // Marquee selection update
+    if (marquee) {
+      setMarquee((prev) => (prev ? { ...prev, current: rawWorld } : null));
+      return;
+    }
+
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -431,26 +660,56 @@ export default function App() {
   };
 
   const handlePointerUp = () => {
+    if (marquee) {
+      const minX = Math.min(marquee.start.x, marquee.current.x);
+      const maxX = Math.max(marquee.start.x, marquee.current.x);
+      const minY = Math.min(marquee.start.y, marquee.current.y);
+      const maxY = Math.max(marquee.start.y, marquee.current.y);
+      const isCrossing = marquee.current.x < marquee.start.x;
+      if (Math.hypot(maxX - minX, maxY - minY) > 3) {
+        const picked: string[] = [];
+        for (const ent of scene.entities) {
+          const layer = layerMap.get(ent.layerId);
+          if (!layer || !layer.visible || layer.locked) continue;
+          const b = getEntityBounds(ent);
+          if (!b) continue;
+          const inside = b.minX >= minX && b.maxX <= maxX && b.minY >= minY && b.maxY <= maxY;
+          const intersects = !(b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY);
+          if (isCrossing ? intersects : inside) picked.push(ent.id);
+        }
+        setSelectedIds(Array.from(expandGroupIds(scene, picked)));
+        dragRef.current.moved = true;
+      }
+      setMarquee(null);
+    }
+    if (dragEntitiesRef.current) {
+      if (dragEntitiesRef.current.moved) dragRef.current.moved = true;
+      dragEntitiesRef.current = null;
+    }
     dragRef.current.active = false;
     setDraggingGrip(null);
     setIsPanning(false);
   };
 
   const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (dragRef.current.moved) return;
+    setContextMenu(null);
+    if (dragRef.current.moved) {
+      dragRef.current.moved = false;
+      return;
+    }
     if (mode === 'redline') {
       setPendingPinCoords({ x: cursorWorld.x, y: cursorWorld.y });
       setDrawerOpen(true);
       setDrawerTab('pins');
-      setSelectedId(null);
+      setSelectedIds([]);
       return;
     }
-    if (mode === 'edit' && editTool !== 'select') {
+    if (mode === 'edit' && editTool !== 'select' && editTool !== 'pan') {
       const basePt = activeSnap ? activeSnap.point : { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
       const anchor = editTool === 'polyline' ? polyPoints[polyPoints.length - 1] ?? null : drawStart;
       const pt = (orthoMode || e.shiftKey) && anchor ? applyOrtho(anchor, basePt) : basePt;
 
-      const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
+      const defaultLayer = scene.layers.some((l) => l.id === activeLayerId) ? activeLayerId : scene.layers[0]?.id ?? 'ANNO';
       const appendEntities = (newEntities: CadEntity[]) => {
         setPast((p) => [...p.slice(-19), { scene, pins }]);
         setFuture([]);
@@ -522,30 +781,33 @@ export default function App() {
               layerId: defaultLayer,
               center: drawStart,
               radius,
-              strokeWidth: 1.4,
             },
           ]);
         }
       } else if (editTool === 'dim') {
         const dist = Math.hypot(pt.x - drawStart.x, pt.y - drawStart.y) / 10;
         const dimLayer = scene.layers.some((l) => l.id === 'DIMS') ? 'DIMS' : defaultLayer;
+        const ts = Date.now();
+        const groupId = `dim-${ts}`;
         const midX = (drawStart.x + pt.x) / 2;
         const midY = (drawStart.y + pt.y) / 2 - 2.5;
         appendEntities([
           {
-            id: `dim-ln-${Date.now()}`,
+            id: `dim-ln-${ts}`,
             handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
             type: 'LINE',
             layerId: dimLayer,
+            groupId,
             strokeWidth: 0.9,
             lengthLabel: `${dist.toFixed(2)} m`,
             points: [drawStart, pt],
           },
           {
-            id: `dim-tx-${Date.now()}`,
+            id: `dim-tx-${ts}`,
             handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
             type: 'TEXT',
             layerId: dimLayer,
+            groupId,
             points: [{ x: midX - 4, y: midY }],
             text: `${dist.toFixed(2)} m`,
             fontSize: 3.4,
@@ -555,7 +817,7 @@ export default function App() {
       setDrawStart(null);
       return;
     }
-    setSelectedId(null);
+    setSelectedIds([]);
   };
 
   const isDark = theme === 'dark';
@@ -563,37 +825,72 @@ export default function App() {
   const renderEntity = (ent: CadEntity) => {
     const layer = layerMap.get(ent.layerId);
     if (!layer || !layer.visible) return null;
-    const isSelected = selectedId === ent.id;
+    const isSelected = selectedIds.includes(ent.id);
     const stroke = isSelected ? (isDark ? '#3B82F6' : '#1A73E8') : isDark ? layer.colorDark : layer.colorLight;
-    const sw = isSelected ? (ent.strokeWidth ?? 1.4) + 1.0 : ent.strokeWidth ?? 1.4;
+    const baseWidth = ent.strokeWidth ?? layer.lineWeight ?? 1.4;
+    const sw = isSelected ? baseWidth + 1.0 : baseWidth;
+    const isDashed = ent.dashed ?? layer.lineType === 'dashed';
     const clickProps = {
-      onClick: (e: React.MouseEvent) => {
-        if (mode === 'redline') return;
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.button !== 0 || mode !== 'edit' || editTool !== 'select' || spacePressed || layer.locked) return;
         e.stopPropagation();
-        setSelectedId(ent.id);
+        const expanded = Array.from(expandGroupIds(scene, [ent.id]));
+        const nextSelection = e.shiftKey
+          ? Array.from(new Set([...selectedIds, ...expanded]))
+          : selectedIds.includes(ent.id)
+            ? selectedIds
+            : expanded;
+        setSelectedIds(nextSelection);
         setContextMenu(null);
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (rect) {
+          const cx = e.clientX - rect.left - rect.width / 2;
+          const cy = e.clientY - rect.top - rect.height / 2;
+          const startWorld = { x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom };
+          pushSnapshot(scene, pins);
+          dragEntitiesRef.current = { active: true, lastWorld: startWorld, moved: false };
+        }
+      },
+      onClick: (e: React.MouseEvent) => {
+        if (mode === 'redline' || layer.locked) return;
+        e.stopPropagation();
+        setContextMenu(null);
+      },
+      onDoubleClick: (e: React.MouseEvent) => {
+        if (ent.type !== 'TEXT' || layer.locked) return;
+        e.stopPropagation();
+        const updated = window.prompt('Edit text:', ent.text ?? '');
+        if (updated !== null && updated.trim()) {
+          pushSnapshot(scene, pins);
+          setScene((prev) => ({
+            ...prev,
+            entities: prev.entities.map((item) => (item.id === ent.id ? { ...item, text: updated.trim() } : item)),
+          }));
+        }
       },
       onContextMenu: (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        setSelectedId(ent.id);
+        if (!selectedIds.includes(ent.id)) {
+          setSelectedIds(Array.from(expandGroupIds(scene, [ent.id])));
+        }
         setContextMenu({ x: e.clientX, y: e.clientY, entityId: ent.id });
       },
-      style: { cursor: mode === 'redline' ? 'copy' : 'pointer' },
+      style: { cursor: layer.locked ? 'not-allowed' : mode === 'redline' ? 'copy' : editTool === 'pan' || spacePressed ? 'grab' : 'pointer' },
     };
 
     if ((ent.type === 'LINE' || ent.type === 'LWPOLYLINE') && ent.points?.length) {
       const pts = ent.points.map((p) => `${p.x},${p.y}`).join(' ');
       if (ent.closed) {
-        return <polygon key={ent.id} points={pts} fill={isSelected ? 'rgba(26,115,232,0.08)' : 'none'} stroke={stroke} strokeWidth={sw} strokeDasharray={ent.dashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
+        return <polygon key={ent.id} points={pts} fill={isSelected ? 'rgba(26,115,232,0.08)' : 'none'} stroke={stroke} strokeWidth={sw} strokeDasharray={isDashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
       }
-      return <polyline key={ent.id} points={pts} fill="none" stroke={stroke} strokeWidth={sw} strokeDasharray={ent.dashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
+      return <polyline key={ent.id} points={pts} fill="none" stroke={stroke} strokeWidth={sw} strokeDasharray={isDashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
     }
     if (ent.type === 'HATCH' && ent.points?.length) {
       return <polygon key={ent.id} points={ent.points.map((p) => `${p.x},${p.y}`).join(' ')} fill="url(#hatchPattern)" stroke={stroke} strokeWidth={isSelected ? 1.8 : 0.9} vectorEffect="non-scaling-stroke" {...clickProps} />;
     }
     if (ent.type === 'CIRCLE' && ent.center && typeof ent.radius === 'number') {
-      return <circle key={ent.id} cx={ent.center.x} cy={ent.center.y} r={ent.radius} fill={isSelected ? 'rgba(26,115,232,0.12)' : 'none'} stroke={stroke} strokeWidth={sw} vectorEffect="non-scaling-stroke" {...clickProps} />;
+      return <circle key={ent.id} cx={ent.center.x} cy={ent.center.y} r={ent.radius} fill={isSelected ? 'rgba(26,115,232,0.12)' : 'none'} stroke={stroke} strokeWidth={sw} strokeDasharray={isDashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
     }
     if (ent.type === 'TEXT' && ent.points?.[0]) {
       return (
@@ -636,12 +933,23 @@ export default function App() {
       <svg
         ref={svgRef}
         className="canvas-viewport"
-        style={{ cursor: isPanning ? 'grabbing' : mode === 'redline' ? 'copy' : 'crosshair' }}
+        style={{
+          cursor: isPanning
+            ? 'grabbing'
+            : spacePressed || editTool === 'pan'
+              ? 'grab'
+              : mode === 'redline'
+                ? 'copy'
+                : editTool === 'select'
+                  ? 'default'
+                  : 'crosshair',
+        }}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onContextMenu={(e) => e.preventDefault()}
         onClick={handleCanvasClick}
         aria-label="Lino 2D Drafting Canvas"
       >
@@ -765,6 +1073,28 @@ export default function App() {
               </text>
             </g>
           )}
+          {/* Marquee Window (left→right, blue) / Crossing (right→left, green dashed) */}
+          {marquee && (() => {
+            const x = Math.min(marquee.start.x, marquee.current.x);
+            const y = Math.min(marquee.start.y, marquee.current.y);
+            const w = Math.abs(marquee.current.x - marquee.start.x);
+            const h = Math.abs(marquee.current.y - marquee.start.y);
+            const isCrossing = marquee.current.x < marquee.start.x;
+            return (
+              <rect
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                fill={isCrossing ? 'rgba(22,163,74,0.12)' : 'rgba(26,115,232,0.12)'}
+                stroke={isCrossing ? '#16a34a' : '#1a73e8'}
+                strokeWidth="1.2"
+                strokeDasharray={isCrossing ? '4 3' : undefined}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+              />
+            );
+          })()}
         </g>
       </svg>
 
@@ -775,7 +1105,7 @@ export default function App() {
           <span className="wordmark">Lino</span>
           <span className="divider-v" />
           <div className="sheet-switcher" role="tablist" aria-label="Engineering Sheets">
-            {AEC_SHEETS.map((s) => (
+            {sheets.map((s) => (
               <button
                 key={s.id}
                 role="tab"
@@ -895,20 +1225,131 @@ export default function App() {
           <div className="drawer-body">
             {drawerTab === 'layers' && (
               <>
-                <span className="section-label">{scene.filename}</span>
-                {scene.layers.map((layer) => (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span className="section-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{scene.filename}</span>
                   <button
-                    key={layer.id}
-                    className={`layer-row ${layer.visible ? '' : 'hidden-layer'}`}
-                    aria-pressed={layer.visible}
-                    onClick={() => toggleLayer(layer.id)}
+                    className="btn-secondary"
+                    style={{ padding: '2px 7px', fontSize: 10, display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                    onClick={() => {
+                      const nextIdx = scene.layers.length + 1;
+                      const id = `LAYER_${nextIdx}_${Date.now().toString(36).slice(-3).toUpperCase()}`;
+                      pushSnapshot(scene, pins);
+                      setScene((prev) => ({
+                        ...prev,
+                        layers: [
+                          ...prev.layers,
+                          {
+                            id,
+                            name: `A-NEW-${String(nextIdx).padStart(2, '0')}`,
+                            colorLight: '#0F766E',
+                            colorDark: '#2DD4BF',
+                            visible: true,
+                            locked: false,
+                            lineWeight: 1.4,
+                            lineType: 'solid',
+                          },
+                        ],
+                      }));
+                      setActiveLayerId(id);
+                    }}
                   >
-                    <span className="layer-swatch" style={{ background: isDark ? layer.colorDark : layer.colorLight }} />
-                    <span className="layer-name mono">{layer.name}</span>
-                    <span className="layer-count mono">{entityCounts.get(layer.id) ?? 0}</span>
-                    {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                    <Plus size={10} />
+                    Add
                   </button>
-                ))}
+                </div>
+                {scene.layers.map((layer) => {
+                  const isActive = activeLayerId === layer.id;
+                  const updateLayer = (patch: Partial<Layer>) => {
+                    pushSnapshot(scene, pins);
+                    setScene((prev) => ({
+                      ...prev,
+                      layers: prev.layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
+                    }));
+                  };
+                  return (
+                    <div
+                      key={layer.id}
+                      className={`layer-card ${isActive ? 'active' : ''} ${layer.visible ? '' : 'hidden-layer'}`}
+                      onClick={() => setActiveLayerId(layer.id)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        padding: '6px 7px',
+                        borderRadius: 6,
+                        border: `1px solid ${isActive ? 'var(--interactive-primary)' : 'var(--border-hairline)'}`,
+                        background: isActive ? 'rgba(26,115,232,0.06)' : 'var(--surface-subtle)',
+                        opacity: layer.visible ? 1 : 0.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="color"
+                          title="Layer color"
+                          value={isDark ? layer.colorDark : layer.colorLight}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateLayer({ colorLight: e.target.value, colorDark: e.target.value })}
+                          style={{ width: 16, height: 16, padding: 0, border: 0, background: 'transparent', cursor: 'pointer', flexShrink: 0 }}
+                        />
+                        <input
+                          type="text"
+                          value={layer.name}
+                          aria-label={`Layer name ${layer.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateLayer({ name: e.target.value })}
+                          className="mono"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            border: 0,
+                            background: 'transparent',
+                            color: 'var(--text-primary)',
+                            fontSize: 10.5,
+                            fontWeight: isActive ? 600 : 400,
+                            outline: 'none',
+                          }}
+                        />
+                        <span className="layer-count mono">{entityCounts.get(layer.id) ?? 0}</span>
+                        <button
+                          className="icon-btn"
+                          style={{ width: 18, height: 18 }}
+                          title={layer.locked ? 'Unlock layer' : 'Lock layer'}
+                          onClick={(e) => { e.stopPropagation(); updateLayer({ locked: !layer.locked }); }}
+                        >
+                          {layer.locked ? <Lock size={10} /> : <Unlock size={10} />}
+                        </button>
+                        <button
+                          className="icon-btn"
+                          style={{ width: 18, height: 18 }}
+                          title={layer.visible ? 'Hide layer' : 'Show layer'}
+                          onClick={(e) => { e.stopPropagation(); toggleLayer(layer.id); }}
+                        >
+                          {layer.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 21 }} onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Line weight for ${layer.name}`}
+                          value={layer.lineWeight ?? 1.4}
+                          onChange={(e) => updateLayer({ lineWeight: Number(e.target.value) })}
+                          style={{ fontSize: 9.5, padding: '1px 3px', borderRadius: 4, border: '1px solid var(--border-hairline)', background: 'var(--surface-canvas)', color: 'var(--text-secondary)' }}
+                        >
+                          <option value={0.8}>0.8 px</option>
+                          <option value={1.4}>1.4 px</option>
+                          <option value={2.2}>2.2 px</option>
+                        </select>
+                        <button
+                          style={{ fontSize: 9.5, padding: '1px 6px', borderRadius: 4, border: '1px solid var(--border-hairline)', background: 'var(--surface-canvas)', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                          onClick={() => updateLayer({ lineType: layer.lineType === 'dashed' ? 'solid' : 'dashed' })}
+                        >
+                          {layer.lineType === 'dashed' ? 'Dashed' : 'Solid'}
+                        </button>
+                        {isActive && <span style={{ fontSize: 9, color: 'var(--interactive-primary)', fontWeight: 600, marginLeft: 'auto' }}>ACTIVE</span>}
+                      </div>
+                    </div>
+                  );
+                })}
               </>
             )}
 
@@ -1113,9 +1554,13 @@ export default function App() {
       <div className="bottom-dock float-surface" role="toolbar" aria-label="Primary Tools">
         {mode === 'edit' && (
           <>
-            <button className={`dock-btn ${editTool === 'select' ? 'active' : ''}`} title="Select (V)" onClick={() => { setEditTool('select'); setDrawStart(null); setPolyPoints([]); }}>
+            <button className={`dock-btn ${editTool === 'select' ? 'active' : ''}`} title="Select & multi-select (drag left→right Window, right→left Crossing)" onClick={() => { setEditTool('select'); setDrawStart(null); setPolyPoints([]); }}>
               <MousePointer2 size={12} />
               Select
+            </button>
+            <button className={`dock-btn ${editTool === 'pan' ? 'active' : ''}`} title="Pan canvas (or hold Space / middle mouse)" onClick={() => { setEditTool('pan'); setDrawStart(null); setPolyPoints([]); }}>
+              <Hand size={12} />
+              Pan
             </button>
             <button className={`dock-btn ${editTool === 'line' ? 'active' : ''}`} title="Line (2 clicks)" onClick={() => { setEditTool('line'); setDrawStart(null); setPolyPoints([]); setSelectedId(null); }}>
               <Minus size={12} />
@@ -1161,7 +1606,7 @@ export default function App() {
                 className="dock-btn active"
                 title="Commit polyline"
                 onClick={() => {
-                  const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
+                  const defaultLayer = scene.layers.some((l) => l.id === activeLayerId) ? activeLayerId : scene.layers[0]?.id ?? 'ANNO';
                   setPast((p) => [...p.slice(-19), { scene, pins }]);
                   setFuture([]);
                   setScene((prev) => ({
@@ -1353,19 +1798,35 @@ export default function App() {
       {contextMenu && (() => {
         const target = scene.entities.find((e) => e.id === contextMenu.entityId);
         if (!target) return null;
+        const activeIds = expandGroupIds(scene, selectedIds.includes(target.id) ? selectedIds : [target.id]);
+        const targetList = scene.entities.filter((e) => activeIds.has(e.id));
+        const multiCount = targetList.length;
+
         const pushUndo = () => {
           setPast((p) => [...p.slice(-19), { scene, pins }]);
           setFuture([]);
         };
         const closeMenu = () => setContextMenu(null);
-        const menuLeft = Math.min(contextMenu.x, Math.max(12, viewportSize.width - 216));
-        const menuTop = Math.min(contextMenu.y, Math.max(12, viewportSize.height - 340));
+        const menuLeft = Math.min(contextMenu.x, Math.max(12, viewportSize.width - 224));
+        const menuTop = Math.min(contextMenu.y, Math.max(12, viewportSize.height - 430));
+
+        const editText = () => {
+          closeMenu();
+          const updated = window.prompt('Edit text:', target.text ?? '');
+          if (updated !== null && updated.trim()) {
+            pushUndo();
+            setScene((prev) => ({
+              ...prev,
+              entities: prev.entities.map((e) => (e.id === target.id ? { ...e, text: updated.trim() } : e)),
+            }));
+          }
+        };
 
         const bringToFront = () => {
           pushUndo();
           setScene((prev) => ({
             ...prev,
-            entities: [...prev.entities.filter((e) => e.id !== target.id), target],
+            entities: [...prev.entities.filter((e) => !activeIds.has(e.id)), ...targetList],
           }));
           closeMenu();
         };
@@ -1374,61 +1835,116 @@ export default function App() {
           pushUndo();
           setScene((prev) => ({
             ...prev,
-            entities: [target, ...prev.entities.filter((e) => e.id !== target.id)],
+            entities: [...targetList, ...prev.entities.filter((e) => !activeIds.has(e.id))],
           }));
           closeMenu();
         };
 
         const duplicateEntity = (delta: number) => {
           pushUndo();
-          const newId = `${target.id}-dup-${Date.now()}`;
-          const cloned: CadEntity = {
-            ...target,
-            id: newId,
+          const ts = Date.now();
+          const clones: CadEntity[] = targetList.map((ent, idx) => ({
+            ...ent,
+            id: `${ent.id}-dup-${ts}-${idx}`,
             handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
-            center: target.center ? { x: target.center.x + delta, y: target.center.y + delta } : undefined,
-            radius: target.type === 'CIRCLE' && target.radius ? target.radius + (delta > 6 ? 2 : 0) : target.radius,
-            points: target.points?.map((p) => ({ x: p.x + delta, y: p.y + delta })),
-          };
-          setScene((prev) => ({ ...prev, entities: [...prev.entities, cloned] }));
-          setSelectedId(newId);
+            groupId: ent.groupId ? `${ent.groupId}-dup-${ts}` : undefined,
+            center: ent.center ? { x: ent.center.x + delta, y: ent.center.y + delta } : undefined,
+            points: ent.points?.map((p) => ({ x: p.x + delta, y: p.y + delta })),
+          }));
+          setScene((prev) => ({ ...prev, entities: [...prev.entities, ...clones] }));
+          setSelectedIds(clones.map((c) => c.id));
           closeMenu();
         };
 
         const offsetDuplicate = () => {
           pushUndo();
-          const newId = `${target.id}-off-${Date.now()}`;
+          const ts = Date.now();
           const d = 10; // 1.0 m parallel offset at 1:100
-          let cloned: CadEntity;
-          if (target.type === 'CIRCLE' && target.radius) {
-            cloned = {
-              ...target,
+          const clones: CadEntity[] = targetList.map((ent, idx) => {
+            const newId = `${ent.id}-off-${ts}-${idx}`;
+            if (ent.type === 'CIRCLE' && ent.radius) {
+              return { ...ent, id: newId, handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`, radius: ent.radius + d / 2 };
+            }
+            if (ent.points && ent.points.length >= 2) {
+              const p0 = ent.points[0];
+              const p1 = ent.points[1];
+              const len = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+              const nx = -(p1.y - p0.y) / len;
+              const ny = (p1.x - p0.x) / len;
+              return {
+                ...ent,
+                id: newId,
+                handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+                points: ent.points.map((p) => ({ x: Math.round((p.x + nx * d) * 100) / 100, y: Math.round((p.y + ny * d) * 100) / 100 })),
+              };
+            }
+            return {
+              ...ent,
               id: newId,
               handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
-              radius: target.radius + d / 2,
+              points: ent.points?.map((p) => ({ x: p.x + d, y: p.y + d })),
             };
-          } else if (target.points && target.points.length >= 2) {
-            const p0 = target.points[0];
-            const p1 = target.points[1];
-            const len = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
-            const nx = -(p1.y - p0.y) / len;
-            const ny = (p1.x - p0.x) / len;
-            cloned = {
-              ...target,
-              id: newId,
-              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
-              points: target.points.map((p) => ({ x: Math.round((p.x + nx * d) * 100) / 100, y: Math.round((p.y + ny * d) * 100) / 100 })),
-            };
-          } else {
-            cloned = {
-              ...target,
-              id: newId,
-              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
-              points: target.points?.map((p) => ({ x: p.x + d, y: p.y + d })),
-            };
+          });
+          setScene((prev) => ({ ...prev, entities: [...prev.entities, ...clones] }));
+          setSelectedIds(clones.map((c) => c.id));
+          closeMenu();
+        };
+
+        const transformPivot = () => {
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const ent of targetList) {
+            const b = getEntityBounds(ent);
+            if (!b) continue;
+            if (b.minX < minX) minX = b.minX;
+            if (b.minY < minY) minY = b.minY;
+            if (b.maxX > maxX) maxX = b.maxX;
+            if (b.maxY > maxY) maxY = b.maxY;
           }
-          setScene((prev) => ({ ...prev, entities: [...prev.entities, cloned] }));
-          setSelectedId(newId);
+          return Number.isFinite(minX) ? { x: (minX + maxX) / 2, y: (minY + maxY) / 2 } : { x: 0, y: 0 };
+        };
+
+        const rotate90 = () => {
+          pushUndo();
+          const pivot = transformPivot();
+          const rotPt = (p: Point2D): Point2D => ({
+            x: Math.round((pivot.x - (p.y - pivot.y)) * 100) / 100,
+            y: Math.round((pivot.y + (p.x - pivot.x)) * 100) / 100,
+          });
+          setScene((prev) => ({
+            ...prev,
+            entities: prev.entities.map((e) =>
+              activeIds.has(e.id)
+                ? { ...e, center: e.center ? rotPt(e.center) : undefined, points: e.points?.map(rotPt) }
+                : e,
+            ),
+          }));
+          closeMenu();
+        };
+
+        const mirrorHorizontal = () => {
+          pushUndo();
+          const pivot = transformPivot();
+          const mirPt = (p: Point2D): Point2D => ({
+            x: Math.round((2 * pivot.x - p.x) * 100) / 100,
+            y: p.y,
+          });
+          setScene((prev) => ({
+            ...prev,
+            entities: prev.entities.map((e) =>
+              activeIds.has(e.id)
+                ? { ...e, center: e.center ? mirPt(e.center) : undefined, points: e.points?.map(mirPt) }
+                : e,
+            ),
+          }));
+          closeMenu();
+        };
+
+        const toggleDashed = () => {
+          pushUndo();
+          setScene((prev) => ({
+            ...prev,
+            entities: prev.entities.map((e) => (activeIds.has(e.id) ? { ...e, dashed: !e.dashed } : e)),
+          }));
           closeMenu();
         };
 
@@ -1436,28 +1952,37 @@ export default function App() {
           pushUndo();
           setScene((prev) => ({
             ...prev,
-            entities: prev.entities.map((e) => (e.id === target.id ? { ...e, layerId } : e)),
+            entities: prev.entities.map((e) => (activeIds.has(e.id) ? { ...e, layerId } : e)),
           }));
           closeMenu();
         };
 
         const deleteTarget = () => {
           pushUndo();
-          setScene((prev) => ({ ...prev, entities: prev.entities.filter((e) => e.id !== target.id) }));
-          setSelectedId(null);
+          setScene((prev) => ({ ...prev, entities: prev.entities.filter((e) => !activeIds.has(e.id)) }));
+          setSelectedIds([]);
           closeMenu();
         };
 
         return (
           <>
             <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />
-            <div className="context-menu" style={{ left: menuLeft, top: menuTop }} role="menu" aria-label="Element Actions">
-              <div className="ctx-label">{target.type} · {target.handle}</div>
-              <button className="ctx-item" role="menuitem" onClick={bringToFront}>Bring to Front</button>
-              <button className="ctx-item" role="menuitem" onClick={sendToBack}>Send to Back</button>
-              <div className="ctx-sep" />
+            <div className="context-menu" style={{ left: menuLeft, top: menuTop, maxHeight: '80vh', overflowY: 'auto' }} role="menu" aria-label="Element Actions">
+              <div className="ctx-label">{multiCount > 1 ? `${multiCount} selected` : `${target.type} · ${target.handle}`}</div>
+              {multiCount === 1 && target.type === 'TEXT' && (
+                <>
+                  <button className="ctx-item" role="menuitem" onClick={editText}>Edit Text…</button>
+                  <div className="ctx-sep" />
+                </>
+              )}
               <button className="ctx-item" role="menuitem" onClick={() => duplicateEntity(6)}>Duplicate</button>
               <button className="ctx-item" role="menuitem" onClick={offsetDuplicate}>Offset Duplicate (+1.0 m)</button>
+              <button className="ctx-item" role="menuitem" onClick={rotate90}>Rotate 90°</button>
+              <button className="ctx-item" role="menuitem" onClick={mirrorHorizontal}>Mirror Horizontal</button>
+              <div className="ctx-sep" />
+              <button className="ctx-item" role="menuitem" onClick={bringToFront}>Bring to Front</button>
+              <button className="ctx-item" role="menuitem" onClick={sendToBack}>Send to Back</button>
+              <button className="ctx-item" role="menuitem" onClick={toggleDashed}>{target.dashed ? 'Set Solid Line' : 'Set Dashed Line'}</button>
               <div className="ctx-sep" />
               <div className="ctx-label">Assign to Layer</div>
               {scene.layers.map((l) => (
@@ -1470,7 +1995,9 @@ export default function App() {
                 </button>
               ))}
               <div className="ctx-sep" />
-              <button className="ctx-item danger" role="menuitem" onClick={deleteTarget}>Delete Element</button>
+              <button className="ctx-item danger" role="menuitem" onClick={deleteTarget}>
+                {multiCount > 1 ? `Delete ${multiCount} Elements` : 'Delete Element'}
+              </button>
             </div>
           </>
         );

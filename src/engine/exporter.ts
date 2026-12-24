@@ -18,8 +18,9 @@ function buildSvgMarkup(scene: SceneGraph, pins: ReviewPin[] = []): string {
     const layer = layerMap.get(ent.layerId);
     if (!layer || !layer.visible) continue;
     const stroke = layer.colorLight;
-    const sw = ent.strokeWidth ?? 1.5;
-    const dash = ent.dashed ? ' stroke-dasharray="6 4"' : '';
+    const sw = ent.strokeWidth ?? layer.lineWeight ?? 1.5;
+    const isDashed = ent.dashed ?? layer.lineType === 'dashed';
+    const dash = isDashed ? ' stroke-dasharray="6 4"' : '';
 
     if ((ent.type === 'LINE' || ent.type === 'LWPOLYLINE') && ent.points?.length) {
       const pts = ent.points.map((p) => `${p.x},${p.y}`).join(' ');
@@ -35,12 +36,12 @@ function buildSvgMarkup(scene: SceneGraph, pins: ReviewPin[] = []): string {
       );
     } else if (ent.type === 'CIRCLE' && ent.center && ent.radius) {
       elements.push(
-        `<circle cx="${ent.center.x}" cy="${ent.center.y}" r="${ent.radius}" fill="none" stroke="${stroke}" stroke-width="${sw}" />`,
+        `<circle cx="${ent.center.x}" cy="${ent.center.y}" r="${ent.radius}" fill="none" stroke="${stroke}" stroke-width="${sw}"${dash} />`,
       );
     } else if (ent.type === 'TEXT' && ent.points?.[0]) {
       const p = ent.points[0];
       elements.push(
-        `<text x="${p.x}" y="${p.y}" fill="${stroke}" font-size="${ent.fontSize ?? 6}" font-family="monospace">${ent.text ?? ''}</text>`,
+        `<text x="${p.x}" y="${p.y}" fill="${stroke}" font-size="${ent.fontSize ?? 6}" font-family="monospace">${escapeHtml(ent.text ?? '')}</text>`,
       );
     }
   }
@@ -74,16 +75,16 @@ export interface ProjectMeta {
 }
 
 const DEFAULT_META: ProjectMeta = {
-  projectName: 'Villa Olive — New Single-Family Residence',
-  projectNumber: 'PRJ-2026-042',
-  clientName: 'Private Residential Client',
-  drawerName: 'Y. Safadi, Arch.',
-  reviewerName: 'M. Haddad, PE',
-  revision: 'Rev 1.2',
+  projectName: 'Residential House Plan',
+  projectNumber: 'PRJ-001',
+  clientName: 'John Doe',
+  drawerName: 'John Doe',
+  reviewerName: 'Jane Doe',
+  revision: 'Rev 1.0',
   issueDate: new Date().toISOString().slice(0, 10),
   sheetScale: '1:100',
   paperSize: 'ISO A3 Landscape',
-  status: 'For Permit Submission',
+  status: 'For Review',
 };
 
 function escapeHtml(value: string): string {
@@ -215,17 +216,6 @@ export async function exportScene(
       <div class="tb-section">
         <div class="tb-label">Layer Color Key (${scene.layers.filter((l) => l.visible).length}/${scene.layers.length} ON)</div>
         ${layerRows}
-      </div>
-      <div class="tb-section">
-        <div class="tb-label">Revision History</div>
-        <table class="rev-table" style="margin-top:4px;">
-          <thead><tr><th>Rev</th><th>Date</th><th>Description</th></tr></thead>
-          <tbody>
-            <tr><td>1.0</td><td>2026-12-10</td><td>Concept layout</td></tr>
-            <tr><td>1.1</td><td>2026-12-18</td><td>Dimensions & doors</td></tr>
-            <tr><td><strong>${escapeHtml(meta.revision)}</strong></td><td>${escapeHtml(meta.issueDate)}</td><td>Current issue</td></tr>
-          </tbody>
-        </table>
       </div>
     </aside>
   </div>

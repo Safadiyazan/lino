@@ -12,6 +12,8 @@ export interface Layer {
   colorDark: string;
   visible: boolean;
   locked?: boolean;
+  lineWeight?: number;
+  lineType?: 'solid' | 'dashed';
 }
 
 export interface CadEntity {
@@ -19,6 +21,8 @@ export interface CadEntity {
   handle: string;
   type: EntityType;
   layerId: string;
+  /** Optional group ID linking related entities (e.g., dimension line + label). */
+  groupId?: string;
   /** Optional polyline/line vertices in world coordinates (meters). */
   points?: Point2D[];
   closed?: boolean;
