@@ -1,7 +1,7 @@
 import type { CadEntity, Layer, Point2D, ReviewPin, SceneGraph } from '../types/cad.ts';
 
 export interface AecSheet {
-  id: 'C-101' | 'A-101' | 'A-201';
+  id: 'H-101' | 'C-101' | 'A-101' | 'A-201';
   code: string;
   title: string;
   discipline: string;
@@ -240,7 +240,131 @@ const A201_PINS: ReviewPin[] = [
   { id: 'a2-p1', number: 1, x: -51, y: -10, author: 'Lead Architect', text: 'Verify 915mm clear opening meets egress width requirement.', priority: 'high', resolved: false, createdAt: '11:02' },
 ];
 
+// ---------------------------------------------------------------------------
+// Sheet 0 (Default): H-101 — Single-Family Residential House Plan
+// ---------------------------------------------------------------------------
+const H101_LAYERS: Layer[] = [
+  { id: 'WALL_EXT', name: 'A-WALL-EXTR', colorLight: '#0F172A', colorDark: '#F1F5F9', visible: true },
+  { id: 'WALL_INT', name: 'A-WALL-INTR', colorLight: '#334155', colorDark: '#CBD5E1', visible: true },
+  { id: 'DOORS', name: 'A-DOOR-WIND', colorLight: '#1D4ED8', colorDark: '#60A5FA', visible: true },
+  { id: 'DIMS', name: 'A-ANNO-DIMS', colorLight: '#BE123C', colorDark: '#FB7185', visible: true },
+  { id: 'FIXTURES', name: 'A-FLOR-FIXT', colorLight: '#0F766E', colorDark: '#2DD4BF', visible: true },
+  { id: 'GRID', name: 'S-GRID-LINE', colorLight: '#64748B', colorDark: '#94A3B8', visible: true },
+  { id: 'HATCH', name: 'A-PATT-HATCH', colorLight: '#CA8A04', colorDark: '#FACC15', visible: true },
+  { id: 'ANNO', name: 'G-ANNO-TEXT', colorLight: '#475569', colorDark: '#CBD5E1', visible: true },
+];
+
+const H101_ENTITIES: CadEntity[] = [
+  // Sheet border
+  { id: 'h-border', handle: '0x001', type: 'LWPOLYLINE', layerId: 'ANNO', closed: true, strokeWidth: 0.9, points: [{ x: -185, y: -120 }, { x: 185, y: -120 }, { x: 185, y: 120 }, { x: -185, y: 120 }] },
+
+  // North arrow
+  { id: 'h-na-1', handle: '0x010', type: 'CIRCLE', layerId: 'ANNO', center: { x: 164, y: -98 }, radius: 8, strokeWidth: 0.9 },
+  { id: 'h-na-2', handle: '0x011', type: 'LINE', layerId: 'ANNO', points: [{ x: 164, y: -91 }, { x: 164, y: -105 }], strokeWidth: 1.2 },
+  { id: 'h-na-3', handle: '0x012', type: 'LWPOLYLINE', layerId: 'ANNO', points: [{ x: 161.5, y: -100 }, { x: 164, y: -105 }, { x: 166.5, y: -100 }], strokeWidth: 1.1 },
+  { id: 'h-na-t', handle: '0x013', type: 'TEXT', layerId: 'ANNO', points: [{ x: 162.2, y: -108 }], text: 'N', fontSize: 4.2 },
+
+  // Scale bar (0 - 5 - 10 m)
+  { id: 'h-sb-1', handle: '0x014', type: 'LINE', layerId: 'ANNO', points: [{ x: -170, y: 108 }, { x: -120, y: 108 }], strokeWidth: 1.2 },
+  { id: 'h-sb-2', handle: '0x015', type: 'LINE', layerId: 'ANNO', points: [{ x: -170, y: 105 }, { x: -170, y: 111 }], strokeWidth: 1.0 },
+  { id: 'h-sb-3', handle: '0x016', type: 'LINE', layerId: 'ANNO', points: [{ x: -145, y: 106 }, { x: -145, y: 110 }], strokeWidth: 0.9 },
+  { id: 'h-sb-4', handle: '0x017', type: 'LINE', layerId: 'ANNO', points: [{ x: -120, y: 105 }, { x: -120, y: 111 }], strokeWidth: 1.0 },
+  { id: 'h-sb-t', handle: '0x018', type: 'TEXT', layerId: 'ANNO', points: [{ x: -171, y: 103 }], text: '0       5      10 m   (SCALE 1:100)', fontSize: 3.3 },
+
+  // Structural Gridlines A-D / 1-3
+  { id: 'h-gr-a', handle: '0x021', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: -120, y: -86 }, { x: -120, y: 80 }] },
+  { id: 'h-gr-b', handle: '0x022', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: -30, y: -86 }, { x: -30, y: 80 }] },
+  { id: 'h-gr-c', handle: '0x023', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: 40, y: -86 }, { x: 40, y: 80 }] },
+  { id: 'h-gr-d', handle: '0x024', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: 110, y: -86 }, { x: 110, y: 80 }] },
+  { id: 'h-gr-1', handle: '0x025', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: -146, y: -64 }, { x: 132, y: -64 }] },
+  { id: 'h-gr-2', handle: '0x026', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: -146, y: -4 }, { x: 132, y: -4 }] },
+  { id: 'h-gr-3', handle: '0x027', type: 'LINE', layerId: 'GRID', dashed: true, strokeWidth: 0.65, points: [{ x: -146, y: 58 }, { x: 132, y: 58 }] },
+
+  // Grid Bubbles
+  ...[
+    { id: 'ga', x: -120, y: -93, t: 'A' }, { id: 'gb', x: -30, y: -93, t: 'B' },
+    { id: 'gc', x: 40, y: -93, t: 'C' }, { id: 'gd', x: 110, y: -93, t: 'D' },
+    { id: 'g1', x: -153, y: -64, t: '1' }, { id: 'g2', x: -153, y: -4, t: '2' }, { id: 'g3', x: -153, y: 58, t: '3' },
+  ].flatMap((g, idx) => [
+    { id: `h-bub-${g.id}`, handle: `0x03${idx}`, type: 'CIRCLE' as const, layerId: 'GRID', center: { x: g.x, y: g.y }, radius: 5.5, strokeWidth: 0.8 },
+    { id: `h-bubt-${g.id}`, handle: `0x04${idx}`, type: 'TEXT' as const, layerId: 'GRID', points: [{ x: g.x - 1.6, y: g.y + 1.5 }], text: g.t, fontSize: 3.6 },
+  ]),
+
+  // Exterior Deck / Terrace Hatch (North-West rear patio)
+  { id: 'h-patio', handle: '0x090', type: 'HATCH', layerId: 'HATCH', closed: true, strokeWidth: 0.8, areaLabel: '42.0 m²', points: [{ x: -120, y: -64 }, { x: -30, y: -64 }, { x: -30, y: -82 }, { x: -120, y: -82 }] },
+  { id: 'h-patio-t', handle: '0x091', type: 'TEXT', layerId: 'ANNO', points: [{ x: -98, y: -72 }], text: 'COVERED TERRACE (42 m²)', fontSize: 3.4 },
+
+  // Outer Exterior Wall Shell (double-line drafting feel: 230mm wall)
+  { id: 'h-ext-out', handle: '0x101', type: 'LWPOLYLINE', layerId: 'WALL_EXT', closed: true, strokeWidth: 2.4, areaLabel: '280.6 m²', lengthLabel: '70.4 m', points: [{ x: -120, y: -64 }, { x: 110, y: -64 }, { x: 110, y: 58 }, { x: -120, y: 58 }] },
+  { id: 'h-ext-in', handle: '0x102', type: 'LWPOLYLINE', layerId: 'WALL_EXT', closed: true, strokeWidth: 1.0, points: [{ x: -116, y: -60 }, { x: 106, y: -60 }, { x: 106, y: 54 }, { x: -116, y: 54 }] },
+
+  // Interior Partition Walls
+  { id: 'h-wi-1', handle: '0x111', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.6, points: [{ x: -30, y: -60 }, { x: -30, y: 54 }] },
+  { id: 'h-wi-2', handle: '0x112', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.6, points: [{ x: 40, y: -60 }, { x: 40, y: 54 }] },
+  { id: 'h-wi-3', handle: '0x113', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.6, points: [{ x: -116, y: -4 }, { x: -30, y: -4 }] },
+  { id: 'h-wi-4', handle: '0x114', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.6, points: [{ x: 40, y: -4 }, { x: 106, y: -4 }] },
+  { id: 'h-wi-5', handle: '0x115', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.4, points: [{ x: -30, y: 12 }, { x: 40, y: 12 }] },
+  { id: 'h-wi-6', handle: '0x116', type: 'LINE', layerId: 'WALL_INT', strokeWidth: 1.4, points: [{ x: 4, y: 12 }, { x: 4, y: 54 }] },
+
+  // Kitchen Island & Fixtures
+  { id: 'h-fix-island', handle: '0x151', type: 'LWPOLYLINE', layerId: 'FIXTURES', closed: true, strokeWidth: 1.1, points: [{ x: -14, y: -38 }, { x: 24, y: -38 }, { x: 24, y: -24 }, { x: -14, y: -24 }] },
+  { id: 'h-fix-counter', handle: '0x152', type: 'LWPOLYLINE', layerId: 'FIXTURES', closed: true, strokeWidth: 1.0, points: [{ x: -28, y: -58 }, { x: 38, y: -58 }, { x: 38, y: -49 }, { x: -28, y: -49 }] },
+  { id: 'h-fix-bath1', handle: '0x153', type: 'LWPOLYLINE', layerId: 'FIXTURES', closed: true, strokeWidth: 0.9, points: [{ x: 8, y: 42 }, { x: 36, y: 42 }, { x: 36, y: 52 }, { x: 8, y: 52 }] },
+  { id: 'h-fix-garage', handle: '0x154', type: 'LINE', layerId: 'FIXTURES', dashed: true, strokeWidth: 0.9, points: [{ x: 48, y: 58 }, { x: 102, y: 58 }] },
+
+  // Door Swings
+  { id: 'h-dr-entry', handle: '0x201', type: 'LWPOLYLINE', layerId: 'DOORS', strokeWidth: 1.0, points: [{ x: -14, y: 58 }, ...arcPoints(-14, 58, 12, 270, 360, 8)] },
+  { id: 'h-dr-mstr', handle: '0x202', type: 'LWPOLYLINE', layerId: 'DOORS', strokeWidth: 1.0, points: [{ x: 40, y: -22 }, ...arcPoints(40, -22, 10, 90, 180, 8)] },
+  { id: 'h-dr-bed2', handle: '0x203', type: 'LWPOLYLINE', layerId: 'DOORS', strokeWidth: 1.0, points: [{ x: -30, y: 22 }, ...arcPoints(-30, 22, 10, 180, 270, 8)] },
+  { id: 'h-dr-bath', handle: '0x204', type: 'LWPOLYLINE', layerId: 'DOORS', strokeWidth: 1.0, points: [{ x: 16, y: 12 }, ...arcPoints(16, 12, 9, 0, 90, 8)] },
+
+  // Window Glazing Indicators (Exterior Wall)
+  { id: 'h-win-1', handle: '0x211', type: 'LINE', layerId: 'DOORS', strokeWidth: 2.2, points: [{ x: -102, y: -62 }, { x: -48, y: -62 }] },
+  { id: 'h-win-2', handle: '0x212', type: 'LINE', layerId: 'DOORS', strokeWidth: 2.2, points: [{ x: -10, y: -62 }, { x: 22, y: -62 }] },
+  { id: 'h-win-3', handle: '0x213', type: 'LINE', layerId: 'DOORS', strokeWidth: 2.2, points: [{ x: 56, y: -62 }, { x: 94, y: -62 }] },
+  { id: 'h-win-4', handle: '0x214', type: 'LINE', layerId: 'DOORS', strokeWidth: 2.2, points: [{ x: -118, y: -42 }, { x: -118, y: -18 }] },
+  { id: 'h-win-5', handle: '0x215', type: 'LINE', layerId: 'DOORS', strokeWidth: 2.2, points: [{ x: -118, y: 14 }, { x: -118, y: 40 }] },
+
+  // Dimension Strings (Top Overall + Sub-bays + Left Overall)
+  { id: 'h-dim-top', handle: '0x301', type: 'LINE', layerId: 'DIMS', strokeWidth: 0.9, lengthLabel: '23.00 m', points: [{ x: -120, y: -88 }, { x: 110, y: -88 }] },
+  { id: 'h-dim-t1', handle: '0x302', type: 'TEXT', layerId: 'DIMS', points: [{ x: -16, y: -90 }], text: '23.00 m OVERALL', fontSize: 3.4 },
+  { id: 'h-dim-b1', handle: '0x303', type: 'LINE', layerId: 'DIMS', strokeWidth: 0.8, points: [{ x: -120, y: 72 }, { x: -30, y: 72 }] },
+  { id: 'h-dim-b1t', handle: '0x304', type: 'TEXT', layerId: 'DIMS', points: [{ x: -82, y: 78 }], text: '9.00 m', fontSize: 3.4 },
+  { id: 'h-dim-b2', handle: '0x305', type: 'LINE', layerId: 'DIMS', strokeWidth: 0.8, points: [{ x: -30, y: 72 }, { x: 40, y: 72 }] },
+  { id: 'h-dim-b2t', handle: '0x306', type: 'TEXT', layerId: 'DIMS', points: [{ x: -2, y: 78 }], text: '7.00 m', fontSize: 3.4 },
+  { id: 'h-dim-b3', handle: '0x307', type: 'LINE', layerId: 'DIMS', strokeWidth: 0.8, points: [{ x: 40, y: 72 }, { x: 110, y: 72 }] },
+  { id: 'h-dim-b3t', handle: '0x308', type: 'TEXT', layerId: 'DIMS', points: [{ x: 68, y: 78 }], text: '7.00 m', fontSize: 3.4 },
+  { id: 'h-dim-left', handle: '0x309', type: 'LINE', layerId: 'DIMS', strokeWidth: 0.9, lengthLabel: '12.20 m', points: [{ x: -136, y: -64 }, { x: -136, y: 58 }] },
+  { id: 'h-dim-lt', handle: '0x310', type: 'TEXT', layerId: 'DIMS', points: [{ x: -162, y: 2 }], text: '12.20 m', fontSize: 3.3 },
+
+  // Room Labels
+  { id: 'h-rm-1', handle: '0x401', type: 'TEXT', layerId: 'ANNO', points: [{ x: -94, y: -32 }], text: 'LIVING / GREAT ROOM', fontSize: 4.1 },
+  { id: 'h-rm-2', handle: '0x402', type: 'TEXT', layerId: 'ANNO', points: [{ x: -84, y: -25 }], text: '54.0 m² · FFL +0.00', fontSize: 2.9 },
+  { id: 'h-rm-3', handle: '0x403', type: 'TEXT', layerId: 'ANNO', points: [{ x: -14, y: -12 }], text: 'KITCHEN & DINING', fontSize: 3.9 },
+  { id: 'h-rm-4', handle: '0x404', type: 'TEXT', layerId: 'ANNO', points: [{ x: -90, y: 28 }], text: 'BEDROOM 2 · 28 m²', fontSize: 3.8 },
+  { id: 'h-rm-5', handle: '0x405', type: 'TEXT', layerId: 'ANNO', points: [{ x: -24, y: 34 }], text: 'ENTRY', fontSize: 3.5 },
+  { id: 'h-rm-6', handle: '0x406', type: 'TEXT', layerId: 'ANNO', points: [{ x: 12, y: 28 }], text: 'BATH', fontSize: 3.4 },
+  { id: 'h-rm-7', handle: '0x407', type: 'TEXT', layerId: 'ANNO', points: [{ x: 52, y: -32 }], text: 'MASTER SUITE', fontSize: 4.0 },
+  { id: 'h-rm-8', handle: '0x408', type: 'TEXT', layerId: 'ANNO', points: [{ x: 56, y: -25 }], text: '38.5 m²', fontSize: 2.9 },
+  { id: 'h-rm-9', handle: '0x409', type: 'TEXT', layerId: 'ANNO', points: [{ x: 56, y: 28 }], text: 'GARAGE (2-CAR)', fontSize: 3.8 },
+];
+
+const H101_PINS: ReviewPin[] = [
+  { id: 'h1-p1', number: 1, x: -116, y: 26, author: 'Lead Architect', text: 'Confirm egress window sill height ≤ 1.10 m for Bedroom 2 permit compliance.', priority: 'high', resolved: false, createdAt: '09:18' },
+  { id: 'h1-p2', number: 2, x: 6, y: -31, author: 'Civil Reviewer', text: 'Verify 1.20 m clear circulation around kitchen island before submission.', priority: 'medium', resolved: false, createdAt: '09:42' },
+];
+
 export const AEC_SHEETS: AecSheet[] = [
+  {
+    id: 'H-101',
+    code: 'H-101',
+    title: 'Residential House Plan',
+    discipline: 'Architecture',
+    scaleLabel: '1:100',
+    defaultView: { x: 18, y: 6, zoom: 2.4 },
+    scene: { filename: 'H-101_villa_olive_floorplan.dwg', units: 'm', layers: H101_LAYERS, entities: H101_ENTITIES },
+    pins: H101_PINS,
+  },
   {
     id: 'C-101',
     code: 'C-101',

@@ -25,7 +25,7 @@ import {
 import { AEC_SHEETS, type AecSheet } from './data/aecSheets.ts';
 import { executeCommandBatch } from './engine/cadEngine.ts';
 import { DSL_VERSION, type LinoCommandBatch } from './engine/dslSchema.ts';
-import { exportScene, type ExportFormat } from './engine/exporter.ts';
+import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
 import { LinoAgentRuntime } from './services/aiClient.ts';
 import type { CadEntity, Layer, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
 
@@ -88,7 +88,19 @@ export default function App() {
   const [sheetId, setSheetId] = useState<AecSheet['id']>(initialSheet.id);
   const [mode, setMode] = useState<WorkspaceMode>('redline');
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'agent'>('pins');
+  const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'agent' | 'info'>('layers');
+  const [projectMeta, setProjectMeta] = useState<ProjectMeta>({
+    projectName: 'Villa Olive — New Single-Family Residence',
+    projectNumber: 'PRJ-2026-042',
+    clientName: 'Private Residential Client',
+    drawerName: 'Y. Safadi, Arch.',
+    reviewerName: 'M. Haddad, PE',
+    revision: 'Rev 1.2',
+    issueDate: new Date().toISOString().slice(0, 10),
+    sheetScale: initialSheet.scaleLabel,
+    paperSize: 'ISO A3 Landscape',
+    status: 'For Permit Submission',
+  });
   const [showUploadPill, setShowUploadPill] = useState(true);
 
   const [scene, setScene] = useState<SceneGraph>(initialSheet.scene);
@@ -683,6 +695,9 @@ export default function App() {
             <button role="tab" aria-selected={drawerTab === 'agent'} className={`drawer-tab ${drawerTab === 'agent' ? 'active' : ''}`} onClick={() => setDrawerTab('agent')}>
               Agent
             </button>
+            <button role="tab" aria-selected={drawerTab === 'info'} className={`drawer-tab ${drawerTab === 'info' ? 'active' : ''}`} onClick={() => setDrawerTab('info')}>
+              Info
+            </button>
           </div>
 
           <div className="drawer-body">
@@ -813,13 +828,49 @@ export default function App() {
                 ))}
               </>
             )}
+            {drawerTab === 'info' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="section-label">PDF Title Block Details</div>
+                {[
+                  { key: 'projectName', label: 'Project Name' },
+                  { key: 'projectNumber', label: 'Project No.' },
+                  { key: 'clientName', label: 'Client' },
+                  { key: 'drawerName', label: 'Drawn By' },
+                  { key: 'reviewerName', label: 'Checked By' },
+                  { key: 'revision', label: 'Revision' },
+                  { key: 'issueDate', label: 'Issue Date' },
+                  { key: 'sheetScale', label: 'Scale' },
+                  { key: 'status', label: 'Submission Status' },
+                ].map(({ key, label }) => (
+                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {label}
+                    </span>
+                    <input
+                      type="text"
+                      value={projectMeta[key as keyof ProjectMeta]}
+                      onChange={(e) => setProjectMeta((prev) => ({ ...prev, [key]: e.target.value }))}
+                      style={{
+                        width: '100%',
+                        padding: '5px 7px',
+                        fontSize: 11.5,
+                        borderRadius: 5,
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-surface)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="drawer-footer">
-            {drawerTab === 'pins' ? (
-              <button className="btn-primary" style={{ width: '100%' }} onClick={() => exportScene(scene, 'pdf', pins).then(setExportMessage)}>
+            {drawerTab === 'pins' || drawerTab === 'info' ? (
+              <button className="btn-primary" style={{ width: '100%' }} onClick={() => exportScene(scene, 'pdf', pins, projectMeta).then(setExportMessage)}>
                 <Download size={12} />
-                Export Commented PDF
+                Export Official PDF Sheet
               </button>
             ) : (
               <button className="btn-secondary" style={{ width: '100%' }} onClick={() => fileInputRef.current?.click()}>
@@ -971,7 +1022,7 @@ export default function App() {
             </p>
             <div className="export-options">
               {(['pdf', 'svg', 'dxf'] as ExportFormat[]).map((fmt) => (
-                <button key={fmt} className="export-option" onClick={() => exportScene(scene, fmt, pins).then(setExportMessage)}>
+                <button key={fmt} className="export-option" onClick={() => exportScene(scene, fmt, pins, projectMeta).then(setExportMessage)}>
                   <strong className="mono">.{fmt.toUpperCase()}</strong>
                   <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{fmt === 'pdf' ? 'Commented' : fmt === 'svg' ? 'Vector' : 'TODO'}</span>
                 </button>
