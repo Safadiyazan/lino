@@ -93,7 +93,8 @@ export default function App() {
   const [sheetId, setSheetId] = useState<AecSheet['id']>(initialSheet.id);
   const [mode, setMode] = useState<WorkspaceMode>('redline');
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'agent' | 'info'>('layers');
+  const [agentOpen, setAgentOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'info'>('layers');
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>({
     projectName: 'Villa Olive — New Single-Family Residence',
     projectNumber: 'PRJ-2026-042',
@@ -245,7 +246,7 @@ export default function App() {
       const text = raw.trim();
       if (!text) return;
       setDrawerOpen(true);
-      setDrawerTab('agent');
+      setAgentOpen(true);
       const plan = await agentRuntime.plan(text, scene, pins, selectedId ? [selectedId] : []);
       runBatch(plan.batch, plan.source, text, plan.promptTokensEstimate);
       setPrompt('');
@@ -260,7 +261,7 @@ export default function App() {
         e.preventDefault();
         setMode('agent');
         setDrawerOpen(true);
-        setDrawerTab('agent');
+        setAgentOpen(true);
         setTimeout(() => promptInputRef.current?.focus(), 0);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !inInput) {
         e.preventDefault();
@@ -349,7 +350,7 @@ export default function App() {
   const openLocalFile = (file: File) => {
     setShowUploadPill(false);
     setDrawerOpen(true);
-    setDrawerTab('agent');
+    setAgentOpen(true);
     setScene((prev) => ({ ...prev, filename: file.name }));
     setReceipts((prev) => [
       {
@@ -734,7 +735,7 @@ export default function App() {
             className={`mode-btn ${mode === 'agent' ? 'active' : ''}`}
             onClick={() => {
               setMode('agent');
-              setDrawerTab('agent');
+              setAgentOpen(true);
               setDrawerOpen(true);
             }}
           >
@@ -798,9 +799,6 @@ export default function App() {
             </button>
             <button role="tab" aria-selected={drawerTab === 'pins'} className={`drawer-tab ${drawerTab === 'pins' ? 'active' : ''}`} onClick={() => setDrawerTab('pins')}>
               Pins ({openPinCount})
-            </button>
-            <button role="tab" aria-selected={drawerTab === 'agent'} className={`drawer-tab ${drawerTab === 'agent' ? 'active' : ''}`} onClick={() => setDrawerTab('agent')}>
-              Agent
             </button>
             <button role="tab" aria-selected={drawerTab === 'info'} className={`drawer-tab ${drawerTab === 'info' ? 'active' : ''}`} onClick={() => setDrawerTab('info')}>
               Info
@@ -906,31 +904,6 @@ export default function App() {
                         Delete
                       </button>
                     </div>
-                  </div>
-                ))}
-              </>
-            )}
-
-            {drawerTab === 'agent' && (
-              <>
-                <span className="section-label">Deterministic Workflows</span>
-                {QUICK_GOALS.map((g) => (
-                  <button key={g.title} className="goal-card" onClick={() => handleAgentSubmit(g.prompt)}>
-                    <div className="goal-title">{g.title}</div>
-                    <div className="goal-desc">{g.desc}</div>
-                  </button>
-                ))}
-                {receipts.length > 0 && <span className="section-label" style={{ marginTop: 6 }}>Execution Log</span>}
-                {receipts.map((r) => (
-                  <div key={r.id} className="receipt-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: 'var(--text-muted)' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: r.ok ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
-                        <CheckCircle2 size={10} />
-                        {r.pack} · {r.source}
-                      </span>
-                      <span className="mono">{r.tokens} tok</span>
-                    </div>
-                    <div style={{ color: 'var(--text-primary)', lineHeight: 1.35 }}>{r.summary}</div>
                   </div>
                 ))}
               </>
@@ -1194,6 +1167,92 @@ export default function App() {
             )}
           </div>
         </div>
+      )}
+      {/* Right-Side IDE-Style Agent Chat Panel */}
+      {agentOpen ? (
+        <aside className="agent-rail float-surface" aria-label="Lino Agent Chat">
+          <div className="agent-rail-header">
+            <span className="agent-rail-title">
+              <Bot size={14} color="var(--interactive-primary)" />
+              Lino Agent
+              <span className="agent-model-pill mono">Qwen3-1.7B · L0</span>
+            </span>
+            <button className="icon-btn" title="Close Agent panel" aria-label="Close Agent panel" onClick={() => setAgentOpen(false)}>
+              <X size={13} />
+            </button>
+          </div>
+          <div className="agent-thread">
+            {receipts.length === 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="chat-bubble-agent">
+                  <div style={{ fontWeight: 600 }}>Ready to draft or review.</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
+                    Ask me to toggle layers, offset geometry, summarize pins, or export an official PDF sheet. Runs locally in your browser.
+                  </div>
+                </div>
+                <span className="section-label" style={{ marginTop: 4 }}>Starter Prompts</span>
+                {QUICK_GOALS.map((g) => (
+                  <button key={g.title} className="goal-card" onClick={() => handleAgentSubmit(g.prompt)}>
+                    <div className="goal-title">{g.title}</div>
+                    <div className="goal-desc">{g.desc}</div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              [...receipts].reverse().map((r) => (
+                <div key={r.id} className="chat-msg">
+                  <div className="chat-bubble-user">{r.prompt}</div>
+                  <div className="chat-bubble-agent">
+                    <div>{r.summary}</div>
+                    <div className="chat-meta">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: r.ok ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
+                        <CheckCircle2 size={10} />
+                        {r.pack} · {r.source}
+                      </span>
+                      <span className="mono">{r.tokens} tok</span>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <form
+            className="agent-composer"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAgentSubmit(prompt);
+              setPrompt('');
+            }}
+          >
+            <div className="agent-composer-row">
+              <input
+                type="text"
+                className="agent-composer-input"
+                placeholder="Ask Lino Agent to edit or review..."
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                aria-label="Prompt Lino Agent"
+              />
+              <button type="submit" className="icon-btn" title="Send" aria-label="Send prompt" disabled={!prompt.trim()}>
+                <Send size={13} color={prompt.trim() ? 'var(--interactive-primary)' : 'var(--text-muted)'} />
+              </button>
+            </div>
+            <div className="agent-composer-hint">
+              <span>Deterministic · 0 bytes uploaded</span>
+              <span className="mono">Enter ↵</span>
+            </div>
+          </form>
+        </aside>
+      ) : (
+        <button
+          className="btn-secondary float-surface"
+          style={{ position: 'fixed', top: 56, right: 10, zIndex: 25 }}
+          onClick={() => setAgentOpen(true)}
+          aria-label="Open Agent panel"
+        >
+          <Bot size={13} color="var(--interactive-primary)" />
+          Agent
+        </button>
       )}
     </div>
   );
