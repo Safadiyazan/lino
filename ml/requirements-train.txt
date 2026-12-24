@@ -1,0 +1,14 @@
+# GPU QLoRA Training & Export Dependencies (Colab / Kaggle / Workstation)
+# Note: CPU workbench (lino_ml dataset_gen, engine, eval_harness, tests) uses Python 3.12 stdlib only!
+torch>=2.4.0
+unsloth>=2025.2
+trl>=0.15.0
+peft>=0.14.0
+datasets>=3.2.0
+bitsandbytes>=0.45.0
+accelerate>=1.3.0
+pyyaml>=6.0.2
+transformers>=4.49.0
+# Optional MLC WebLLM export (install in a dedicated export env if needed):
+# mlc-llm-nightly-cu124
+# mlc-ai-nightly-cu124

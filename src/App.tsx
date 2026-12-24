@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Bot,
   CheckCircle2,
   Download,
   Eye,
   EyeOff,
-  FileCode2,
-  Layers,
   Maximize2,
   MessageSquarePlus,
   Minus,
@@ -15,9 +12,9 @@ import {
   MousePointer2,
   PanelLeftClose,
   PanelLeftOpen,
+  Redo2,
   RotateCcw,
   Send,
-  ShieldCheck,
   Square,
   Sun,
   Trash2,
@@ -25,14 +22,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {
-  INITIAL_REVIEW_PINS,
-  INITIAL_SAMPLE_SCENE,
-  SIDEWALK_LAYER,
-  SIDEWALK_OFFSET_ENTITIES,
-} from './data/sampleScene';
-import type { CadEntity, Layer, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad';
-import { exportScene, type ExportFormat } from './engine/exporter';
+import { AEC_SHEETS, type AecSheet } from './data/aecSheets.ts';
+import { executeCommandBatch } from './engine/cadEngine.ts';
+import { DSL_VERSION, type LinoCommandBatch } from './engine/dslSchema.ts';
+import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
+import { LinoAgentRuntime } from './services/aiClient.ts';
+import type { CadEntity, Layer, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
 
 interface ViewState {
   x: number;
@@ -40,52 +35,32 @@ interface ViewState {
   zoom: number;
 }
 
-type ProposalType = 'sidewalk' | 'clean_layers' | null;
-
-interface AgentStep {
-  label: string;
-  status: 'done' | 'warn';
+interface Snapshot {
+  scene: SceneGraph;
+  pins: ReviewPin[];
 }
 
-interface AgentMessage {
+interface AgentReceipt {
   id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  steps?: AgentStep[];
-  proposal?: {
-    id: string;
-    type: ProposalType;
-    title: string;
-    summary: string;
-    applied?: boolean;
-    discarded?: boolean;
-  };
+  prompt: string;
+  summary: string;
+  pack: string;
+  source: string;
+  tokens: number;
+  ok: boolean;
   timestamp: string;
 }
 
-const DEFAULT_VIEW: ViewState = { x: 80, y: 12, zoom: 2.05 };
+const agentRuntime = new LinoAgentRuntime({
+  backend: 'deterministic-l0',
+  modelId: 'Qwen3-1.7B-q4f16_1-MLC',
+});
 
-const AGENT_GOALS = [
-  {
-    title: 'Summarize open redline comments',
-    desc: 'Groups manager review pins into a prioritized action list for the junior.',
-    prompt: 'Summarize all open redline comments by priority.',
-  },
-  {
-    title: 'Add 2.0m ADA sidewalks & check ROW',
-    desc: 'Offsets 4 curb polylines onto SIDEWALK and previews diff before commit.',
-    prompt: 'Add 2.0m ADA sidewalks along all curb polylines and verify ROW clearance.',
-  },
-  {
-    title: 'Audit utility conflicts',
-    desc: 'Checks C-UTIL-PIPE manholes against proposed curb & building envelopes.',
-    prompt: 'Audit utility pipe and manhole conflicts in the intersection corridor.',
-  },
-  {
-    title: 'Prep clean client presentation sheet',
-    desc: 'Hides noisy HATCH and ANNO layers for executive review or PDF/SVG export.',
-    prompt: 'Clean layers for client presentation — hide HATCH and ANNO.',
-  },
+const QUICK_GOALS = [
+  { title: 'Offset curb 2.0m outward', desc: 'Creates SIDEWALK via cadEngine', prompt: 'offset CURB 2m outward onto SIDEWALK' },
+  { title: 'Hide HATCH & ANNO', desc: 'Clean sheet for review export', prompt: 'hide HATCH and ANNO' },
+  { title: 'Show all layers', desc: 'Restore full layer visibility', prompt: 'show all layers' },
+  { title: 'Summarize open pins', desc: 'Prioritized manager recap', prompt: 'summarize open comments' },
 ];
 
 function LinoEmblem({ isDark }: { isDark: boolean }) {
@@ -108,28 +83,45 @@ function pinColor(pin: ReviewPin): string {
 }
 
 export default function App() {
+  const initialSheet = AEC_SHEETS[0];
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [sheetId, setSheetId] = useState<AecSheet['id']>(initialSheet.id);
   const [mode, setMode] = useState<WorkspaceMode>('redline');
-  const [scene, setScene] = useState<SceneGraph>(INITIAL_SAMPLE_SCENE);
-  const [pins, setPins] = useState<ReviewPin[]>(INITIAL_REVIEW_PINS);
-  const [draftPinText, setDraftPinText] = useState('');
-  const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
-  const [history, setHistory] = useState<SceneGraph[]>([]);
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [layersOpen, setLayersOpen] = useState(true);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerTab, setDrawerTab] = useState<'layers' | 'pins' | 'agent' | 'info'>('layers');
+  const [projectMeta, setProjectMeta] = useState<ProjectMeta>({
+    projectName: 'Villa Olive — New Single-Family Residence',
+    projectNumber: 'PRJ-2026-042',
+    clientName: 'Private Residential Client',
+    drawerName: 'Y. Safadi, Arch.',
+    reviewerName: 'M. Haddad, PE',
+    revision: 'Rev 1.2',
+    issueDate: new Date().toISOString().slice(0, 10),
+    sheetScale: initialSheet.scaleLabel,
+    paperSize: 'ISO A3 Landscape',
+    status: 'For Permit Submission',
+  });
+  const [showUploadPill, setShowUploadPill] = useState(true);
+
+  const [scene, setScene] = useState<SceneGraph>(initialSheet.scene);
+  const [pins, setPins] = useState<ReviewPin[]>(initialSheet.pins);
+  const [past, setPast] = useState<Snapshot[]>([]);
+  const [future, setFuture] = useState<Snapshot[]>([]);
+
+  const [view, setView] = useState<ViewState>(initialSheet.defaultView);
   const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
   const [cursorWorld, setCursorWorld] = useState({ x: 0, y: 0 });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editTool, setEditTool] = useState<'select' | 'line' | 'rect'>('select');
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
+
+  const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
+  const [draftPinText, setDraftPinText] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
-  const [pendingProposal, setPendingProposal] = useState<ProposalType>(null);
+  const [receipts, setReceipts] = useState<AgentReceipt[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [hasOpened, setHasOpened] = useState(false);
-  const [editTool, setEditTool] = useState<'select' | 'line' | 'rect'>('select');
-  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
 
   const dragRef = useRef<{ active: boolean; moved: boolean; startX: number; startY: number; viewX: number; viewY: number }>({
     active: false,
@@ -140,26 +132,93 @@ export default function App() {
     viewY: 0,
   });
   const [isPanning, setIsPanning] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const threadEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const promptInputRef = useRef<HTMLInputElement>(null);
 
-  const commitScene = useCallback((updater: (prev: SceneGraph) => SceneGraph) => {
-    setScene((prev) => {
-      setHistory((h) => [...h.slice(-19), prev]);
-      return updater(prev);
-    });
+  const activeSheet = useMemo(() => AEC_SHEETS.find((s) => s.id === sheetId) ?? AEC_SHEETS[0], [sheetId]);
+
+  const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  const pushSnapshot = useCallback((currScene: SceneGraph, currPins: ReviewPin[]) => {
+    setPast((p) => [...p.slice(-24), { scene: currScene, pins: currPins }]);
+    setFuture([]);
+  }, []);
+
+  const runBatch = useCallback(
+    (batch: LinoCommandBatch, sourceLabel: string, rawPrompt: string, tokens = 0) => {
+      const res = executeCommandBatch(scene, pins, batch, {
+        idPrefix: 'ui',
+        startCounter: scene.entities.length + 1,
+        timestamp: nowTime(),
+      });
+      if (res.ok && batch.pack !== 'abstain') {
+        pushSnapshot(scene, pins);
+        setScene(res.scene);
+        setPins(res.pins);
+      }
+      setReceipts((prev) => [
+        {
+          id: String(Date.now()),
+          prompt: rawPrompt,
+          summary: res.summary,
+          pack: batch.pack,
+          source: sourceLabel,
+          tokens,
+          ok: res.ok && batch.pack !== 'abstain',
+          timestamp: nowTime(),
+        },
+        ...prev.slice(0, 14),
+      ]);
+      if (res.exportJob) {
+        exportScene(res.scene, res.exportJob.format, res.exportJob.includePins ? res.pins : []).then(setExportMessage);
+      }
+      return res;
+    },
+    [scene, pins, pushSnapshot],
+  );
+
+  const switchSheet = useCallback((id: AecSheet['id']) => {
+    const next = AEC_SHEETS.find((s) => s.id === id);
+    if (!next) return;
+    setSheetId(id);
+    setScene(next.scene);
+    setPins(next.pins);
+    setView(next.defaultView);
+    setPast([]);
+    setFuture([]);
+    setSelectedId(null);
+    setDrawStart(null);
+    setPendingPinCoords(null);
   }, []);
 
   const undo = useCallback(() => {
-    setHistory((h) => {
-      if (h.length === 0) return h;
-      const previous = h[h.length - 1];
-      setScene(previous);
-      return h.slice(0, -1);
+    setPast((p) => {
+      if (p.length === 0) return p;
+      const prev = p[p.length - 1];
+      setFuture((f) => [{ scene, pins }, ...f.slice(0, 24)]);
+      setScene(prev.scene);
+      setPins(prev.pins);
+      setSelectedId(null);
+      return p.slice(0, -1);
     });
-  }, []);
+  }, [scene, pins]);
+
+  const redo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const next = f[0];
+      setPast((p) => [...p.slice(-24), { scene, pins }]);
+      setScene(next.scene);
+      setPins(next.pins);
+      setSelectedId(null);
+      return f.slice(1);
+    });
+  }, [scene, pins]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     const el = svgRef.current;
@@ -174,297 +233,140 @@ export default function App() {
     return () => ro.disconnect();
   }, []);
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  const handleAgentSubmit = useCallback(
+    async (raw: string) => {
+      const text = raw.trim();
+      if (!text) return;
+      setDrawerOpen(true);
+      setDrawerTab('agent');
+      const plan = await agentRuntime.plan(text, scene, pins, selectedId ? [selectedId] : []);
+      runBatch(plan.batch, plan.source, text, plan.promptTokensEstimate);
+      setPrompt('');
+    },
+    [scene, pins, selectedId, runBatch],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const inInput = document.activeElement?.tagName === 'INPUT';
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setMode('agent');
-        setPanelOpen(true);
-        setTimeout(() => inputRef.current?.focus(), 0);
-      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && document.activeElement !== inputRef.current) {
+        setDrawerOpen(true);
+        setDrawerTab('agent');
+        setTimeout(() => promptInputRef.current?.focus(), 0);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !inInput) {
         e.preventDefault();
-        undo();
+        if (e.shiftKey) redo();
+        else undo();
       } else if (e.key === 'Escape') {
         setSelectedId(null);
-        setExportOpen(false);
+        setDrawStart(null);
         setPendingPinCoords(null);
-      } else if (e.key === 'Delete' && selectedId && document.activeElement !== inputRef.current) {
-        commitScene((prev) => ({
-          ...prev,
-          entities: prev.entities.filter((ent) => ent.id !== selectedId),
-        }));
+        setExportOpen(false);
+      } else if (e.key === 'Delete' && selectedId && !inInput) {
+        runBatch(
+          {
+            schema_version: DSL_VERSION,
+            pack: 'drafting',
+            intent_summary: `Delete ${selectedId}`,
+            confidence: 1,
+            abstain_reason: null,
+            commands: [{ tool: 'delete_entities', args: { entityIds: [selectedId] } }],
+          },
+          'direct-edit',
+          `Delete ${selectedId}`,
+        );
         setSelectedId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, undo, commitScene]);
+  }, [selectedId, undo, redo, runBatch]);
 
-  const layerMap = useMemo(() => {
-    const map = new Map<string, Layer>();
-    for (const l of scene.layers) map.set(l.id, l);
-    return map;
-  }, [scene.layers]);
-
+  const layerMap = useMemo(() => new Map<string, Layer>(scene.layers.map((l) => [l.id, l])), [scene.layers]);
   const entityCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const e of scene.entities) {
-      counts.set(e.layerId, (counts.get(e.layerId) ?? 0) + 1);
-    }
-    return counts;
+    const m = new Map<string, number>();
+    for (const e of scene.entities) m.set(e.layerId, (m.get(e.layerId) ?? 0) + 1);
+    return m;
   }, [scene.entities]);
-
-  const hasSidewalk = useMemo(() => scene.layers.some((l) => l.id === 'SIDEWALK'), [scene.layers]);
   const openPinCount = useMemo(() => pins.filter((p) => !p.resolved).length, [pins]);
+  const selectedEntity = useMemo(() => scene.entities.find((e) => e.id === selectedId) ?? null, [scene.entities, selectedId]);
 
-  const selectedEntity = useMemo(
-    () => scene.entities.find((e) => e.id === selectedId) ?? null,
-    [scene.entities, selectedId],
-  );
-
-  const nowTime = () =>
-    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-  const toggleLayer = useCallback(
-    (layerId: string) => {
-      commitScene((prev) => ({
-        ...prev,
-        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, visible: !l.visible } : l)),
-      }));
-    },
-    [commitScene],
-  );
-
-  const resetDemo = useCallback(() => {
-    setScene(INITIAL_SAMPLE_SCENE);
-    setPins(INITIAL_REVIEW_PINS);
-    setHistory([]);
-    setSelectedId(null);
-    setView(DEFAULT_VIEW);
-    setMessages([]);
-    setPendingProposal(null);
-    setPendingPinCoords(null);
-  }, []);
+  const toggleLayer = (layerId: string) => {
+    const target = layerMap.get(layerId);
+    if (!target) return;
+    runBatch(
+      {
+        schema_version: DSL_VERSION,
+        pack: 'drafting',
+        intent_summary: `${target.visible ? 'Hide' : 'Show'} ${target.name}`,
+        confidence: 1,
+        abstain_reason: null,
+        commands: [{ tool: 'set_layer_state', args: { layers: [layerId], visible: !target.visible } }],
+      },
+      'direct-ui',
+      `${target.visible ? 'Hide' : 'Show'} ${target.id}`,
+    );
+  };
 
   const addPin = () => {
-    if (!draftPinText.trim() || !pendingPinCoords) return;
-    const nextNum = pins.length > 0 ? Math.max(...pins.map((p) => p.number)) + 1 : 1;
-    setPins((prev) => [
-      ...prev,
+    if (!pendingPinCoords || !draftPinText.trim()) return;
+    runBatch(
       {
-        id: `pin-${Date.now()}`,
-        number: nextNum,
-        x: Math.round(pendingPinCoords.x),
-        y: Math.round(-pendingPinCoords.y),
-        author: 'Manager',
-        text: draftPinText.trim(),
-        priority: 'medium',
-        resolved: false,
-        createdAt: nowTime(),
+        schema_version: DSL_VERSION,
+        pack: 'redline',
+        intent_summary: 'Add review pin',
+        confidence: 1,
+        abstain_reason: null,
+        commands: [
+          {
+            tool: 'add_review_pin',
+            args: {
+              x: Math.round(pendingPinCoords.x),
+              y: Math.round(pendingPinCoords.y),
+              text: draftPinText.trim().slice(0, 200),
+              priority: 'medium',
+              author: 'Reviewer',
+            },
+          },
+        ],
       },
-    ]);
+      'redline-ui',
+      `Pin: ${draftPinText.trim()}`,
+    );
     setDraftPinText('');
     setPendingPinCoords(null);
   };
 
-  const applyProposal = useCallback(
-    (msgId: string, type: ProposalType) => {
-      if (type === 'sidewalk') {
-        commitScene((prev) => {
-          if (prev.layers.some((l) => l.id === 'SIDEWALK')) return prev;
-          return {
-            ...prev,
-            layers: [...prev.layers, SIDEWALK_LAYER],
-            entities: [...prev.entities, ...SIDEWALK_OFFSET_ENTITIES],
-          };
-        });
-      } else if (type === 'clean_layers') {
-        commitScene((prev) => ({
-          ...prev,
-          layers: prev.layers.map((l) =>
-            l.id === 'HATCH' || l.id === 'ANNO' ? { ...l, visible: false } : l,
-          ),
-        }));
-      }
-      setPendingProposal(null);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === msgId && m.proposal
-            ? { ...m, proposal: { ...m.proposal, applied: true } }
-            : m,
-        ),
-      );
-    },
-    [commitScene],
-  );
-
-  const discardProposal = useCallback((msgId: string) => {
-    setPendingProposal(null);
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId && m.proposal
-          ? { ...m, proposal: { ...m.proposal, discarded: true } }
-          : m,
-      ),
-    );
-  }, []);
-
-  const runAgentGoal = useCallback(
-    (raw: string) => {
-      const text = raw.trim();
-      if (!text) return;
-      setHasOpened(true);
-      setMode('agent');
-      const lower = text.toLowerCase();
-      const userMsg: AgentMessage = {
-        id: `u-${Date.now()}`,
-        role: 'user',
-        text,
-        timestamp: nowTime(),
-      };
-
-      let assistantMsg: AgentMessage;
-
-      if (lower.includes('summarize') || lower.includes('redline') || lower.includes('comment')) {
-        const openPins = pins.filter((p) => !p.resolved);
-        assistantMsg = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          text:
-            openPins.length === 0
-              ? 'All review comments are resolved. Ready to export clean PDF.'
-              : `${openPins.length} open comment(s): ` +
-                openPins.map((p) => `#${p.number} [${p.priority.toUpperCase()}] ${p.text}`).join('  |  '),
-          steps: [
-            { label: `Scanned ${pins.length} review pins (${openPins.length} open)`, status: 'done' },
-            { label: 'Ranked by engineering risk (HIGH → INFO)', status: 'done' },
-          ],
-          timestamp: nowTime(),
-        };
-      } else if (lower.includes('sidewalk') || lower.includes('offset') || lower.includes('row')) {
-        setPendingProposal('sidewalk');
-        assistantMsg = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          text: 'Prepared a deterministic 2.00m outward offset preview across all 4 curb polylines. Review the dashed blue preview on the canvas before committing.',
-          steps: [
-            { label: 'Inspected layer C-ROAD-CURB (4 polylines, 786.4m total)', status: 'done' },
-            { label: 'Computed outward 2.00m offset & checked ROW 64.0m', status: 'done' },
-            { label: 'Staged preview on SIDEWALK (awaiting approval)', status: 'done' },
-          ],
-          proposal: hasSidewalk
-            ? undefined
-            : {
-                id: `p-${Date.now()}`,
-                type: 'sidewalk',
-                title: 'Proposed Diff: +4 LWPOLYLINE on SIDEWALK',
-                summary: 'Clears building setbacks. ADA width 2.00m PASS.',
-              },
-          timestamp: nowTime(),
-        };
-      } else if (lower.includes('utility') || lower.includes('conflict') || lower.includes('audit')) {
-        assistantMsg = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          text: 'Utility audit complete: C-UTIL-PIPE main (330.0m) clears all 3 building footprints. 2 manholes (0x402, 0x403) sit 14.0m south of the north curb.',
-          steps: [
-            { label: 'Queried C-UTIL-PIPE (1 line, 2 circles)', status: 'done' },
-            { label: 'Checked clearances vs A-BLDG-WALL & C-ROAD-CURB', status: 'done' },
-            { label: '1 advisory: MH-0x402 near eastbound lane edge', status: 'warn' },
-          ],
-          timestamp: nowTime(),
-        };
-      } else if (lower.includes('clean') || lower.includes('hide') || lower.includes('presentation')) {
-        setPendingProposal('clean_layers');
-        assistantMsg = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          text: 'Ready to declutter the viewport for executive review by hiding A-PATT-HATCH and G-ANNO-TEXT.',
-          steps: [
-            { label: 'Scanned 6 layers for annotation & hatch density', status: 'done' },
-            { label: 'Flagged A-PATT-HATCH (1) and G-ANNO-TEXT (4)', status: 'done' },
-          ],
-          proposal: {
-            id: `p-${Date.now()}`,
-            type: 'clean_layers',
-            title: 'Proposed Diff: Hide 2 annotation layers',
-            summary: 'Preserves curb, centerline, building, and utility vectors.',
-          },
-          timestamp: nowTime(),
-        };
-      } else {
-        assistantMsg = {
-          id: `a-${Date.now() + 1}`,
-          role: 'assistant',
-          text: 'Concept mock mode: try summarizing open redlines, adding 2.0m sidewalks, auditing utility conflicts, or cleaning layers.',
-          steps: [{ label: 'TODO: connect BYOK / Cloudflare Worker proxy', status: 'warn' }],
-          timestamp: nowTime(),
-        };
-      }
-
-      setMessages((prev) => [...prev, userMsg, assistantMsg]);
-      setPrompt('');
-    },
-    [hasSidewalk, pins],
-  );
-
   const openLocalFile = (file: File) => {
-    setHasOpened(true);
+    setShowUploadPill(false);
+    setDrawerOpen(true);
+    setDrawerTab('agent');
     setScene((prev) => ({ ...prev, filename: file.name }));
-    setMessages((prev) => [
-      ...prev,
+    setReceipts((prev) => [
       {
-        id: `sys-${Date.now()}`,
-        role: 'assistant',
-        text: `Loaded "${file.name}" locally in browser memory (0 bytes uploaded). Showing sample intersection geometry while LibreDWG WASM parsing is stubbed.`,
-        steps: [
-          { label: 'File read locally (no network request)', status: 'done' },
-          { label: 'TODO: src/worker/dwgParser.worker.ts -> dwg_read_memory()', status: 'warn' },
-        ],
+        id: String(Date.now()),
+        prompt: `Open ${file.name}`,
+        summary: `Opened "${file.name}" locally (0 bytes uploaded). Showing ${activeSheet.code} preview; binary WASM parser is queued in Phase 1.`,
+        pack: 'abstain',
+        source: 'local-io',
+        tokens: 0,
+        ok: true,
         timestamp: nowTime(),
       },
+      ...prev.slice(0, 14),
     ]);
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setDragActive(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
-    openLocalFile(file);
-  };
-
-  const handleExport = async (format: ExportFormat) => {
-    const msg = await exportScene(scene, format, pins);
-    setExportMessage(msg);
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    setView((prev) => ({
-      ...prev,
-      zoom: Math.min(12, Math.max(0.6, prev.zoom * factor)),
-    }));
+    setView((prev) => ({ ...prev, zoom: Math.min(12, Math.max(0.6, prev.zoom * factor)) }));
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      viewX: view.x,
-      viewY: view.y,
-    };
+    dragRef.current = { active: true, moved: false, startX: e.clientX, startY: e.clientY, viewX: view.x, viewY: view.y };
     setIsPanning(true);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -473,20 +375,13 @@ export default function App() {
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX - rect.left - rect.width / 2;
     const cy = e.clientY - rect.top - rect.height / 2;
-    setCursorWorld({
-      x: (cx - view.x) / view.zoom,
-      y: -(cy - view.y) / view.zoom,
-    });
+    setCursorWorld({ x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom });
 
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
     if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
-    setView((prev) => ({
-      ...prev,
-      x: dragRef.current.viewX + dx,
-      y: dragRef.current.viewY + dy,
-    }));
+    setView((prev) => ({ ...prev, x: dragRef.current.viewX + dx, y: dragRef.current.viewY + dy }));
   };
 
   const handlePointerUp = () => {
@@ -496,65 +391,46 @@ export default function App() {
 
   const handleCanvasClick = () => {
     if (dragRef.current.moved) return;
-    if (mode === 'redline' && hasOpened) {
+    if (mode === 'redline') {
       setPendingPinCoords({ x: cursorWorld.x, y: cursorWorld.y });
-      setPanelOpen(true);
+      setDrawerOpen(true);
+      setDrawerTab('pins');
       setSelectedId(null);
       return;
     }
-    if (mode === 'edit' && hasOpened && (editTool === 'line' || editTool === 'rect')) {
-      const pt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(-cursorWorld.y * 10) / 10 };
+    if (mode === 'edit' && (editTool === 'line' || editTool === 'rect')) {
+      const pt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
       if (!drawStart) {
         setDrawStart(pt);
         return;
       }
-      const id = `${editTool}-${Date.now()}`;
-      const handle = `0x${Math.floor(Math.random() * 0xfff)
-        .toString(16)
-        .toUpperCase()
-        .padStart(3, '0')}`;
+      const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
       if (editTool === 'line') {
-        const len = Math.hypot(pt.x - drawStart.x, pt.y - drawStart.y).toFixed(1);
-        commitScene((prev) => ({
-          ...prev,
-          entities: [
-            ...prev.entities,
-            {
-              id,
-              handle,
-              type: 'LINE',
-              layerId: 'CURB',
-              points: [drawStart, pt],
-              strokeWidth: 1.8,
-              lengthLabel: `${len} m`,
-            },
-          ],
-        }));
+        runBatch(
+          {
+            schema_version: DSL_VERSION,
+            pack: 'drafting',
+            intent_summary: `Add line on ${defaultLayer}`,
+            confidence: 1,
+            abstain_reason: null,
+            commands: [{ tool: 'add_line', args: { p1: [drawStart.x, drawStart.y], p2: [pt.x, pt.y], layer: defaultLayer } }],
+          },
+          'direct-edit',
+          `Add line (${drawStart.x},${drawStart.y})->(${pt.x},${pt.y})`,
+        );
       } else {
-        const w = Math.abs(pt.x - drawStart.x);
-        const h = Math.abs(pt.y - drawStart.y);
-        commitScene((prev) => ({
-          ...prev,
-          entities: [
-            ...prev.entities,
-            {
-              id,
-              handle,
-              type: 'LWPOLYLINE',
-              layerId: 'BUILDING',
-              closed: true,
-              points: [
-                { x: drawStart.x, y: drawStart.y },
-                { x: pt.x, y: drawStart.y },
-                { x: pt.x, y: pt.y },
-                { x: drawStart.x, y: pt.y },
-              ],
-              strokeWidth: 1.6,
-              lengthLabel: `${(2 * (w + h)).toFixed(1)} m`,
-              areaLabel: `${(w * h).toFixed(1)} m²`,
-            },
-          ],
-        }));
+        runBatch(
+          {
+            schema_version: DSL_VERSION,
+            pack: 'drafting',
+            intent_summary: `Add rect on ${defaultLayer}`,
+            confidence: 1,
+            abstain_reason: null,
+            commands: [{ tool: 'add_rect', args: { x1: drawStart.x, y1: drawStart.y, x2: pt.x, y2: pt.y, layer: defaultLayer } }],
+          },
+          'direct-edit',
+          `Add rect (${drawStart.x},${drawStart.y})..(${pt.x},${pt.y})`,
+        );
       }
       setDrawStart(null);
       return;
@@ -564,126 +440,58 @@ export default function App() {
 
   const isDark = theme === 'dark';
 
-  const renderEntity = (ent: CadEntity, isPreview = false) => {
+  const renderEntity = (ent: CadEntity) => {
     const layer = layerMap.get(ent.layerId);
-    if (!isPreview && (!layer || !layer.visible)) return null;
+    if (!layer || !layer.visible) return null;
+    const isSelected = selectedId === ent.id;
+    const stroke = isSelected ? (isDark ? '#3B82F6' : '#1A73E8') : isDark ? layer.colorDark : layer.colorLight;
+    const sw = isSelected ? (ent.strokeWidth ?? 1.4) + 1.0 : ent.strokeWidth ?? 1.4;
+    const clickProps = {
+      onClick: (e: React.MouseEvent) => {
+        if (mode === 'redline') return;
+        e.stopPropagation();
+        setSelectedId(ent.id);
+      },
+      style: { cursor: mode === 'redline' ? 'copy' : 'pointer' },
+    };
 
-    const isSelected = !isPreview && selectedId === ent.id;
-    const stroke = isPreview
-      ? isDark
-        ? '#60A5FA'
-        : '#1A73E8'
-      : isSelected
-        ? isDark
-          ? '#3B82F6'
-          : '#1A73E8'
-        : isDark
-          ? layer!.colorDark
-          : layer!.colorLight;
-
-    const commonProps = isPreview
-      ? { className: 'preview-entity' }
-      : {
-          onClick: (e: React.MouseEvent) => {
-            if (mode === 'redline') return;
-            e.stopPropagation();
-            setSelectedId(ent.id);
-          },
-          style: { cursor: mode === 'redline' ? 'copy' : 'pointer' },
-        };
-
-    if (ent.type === 'LINE' || ent.type === 'LWPOLYLINE') {
-      const pts = (ent.points ?? []).map((p) => `${p.x},${p.y}`).join(' ');
-      const dash = isPreview ? '5 4' : ent.dashed ? '6 4' : undefined;
-      if (ent.closed) {
-        return (
-          <polygon
-            key={isPreview ? `pre-${ent.id}` : ent.id}
-            points={pts}
-            fill={isSelected ? 'rgba(26,115,232,0.08)' : 'none'}
-            stroke={stroke}
-            strokeWidth={isSelected ? (ent.strokeWidth ?? 1.5) + 0.9 : ent.strokeWidth ?? 1.5}
-            strokeDasharray={dash}
-            vectorEffect="non-scaling-stroke"
-            {...commonProps}
-          />
-        );
-      }
-      return (
-        <polyline
-          key={isPreview ? `pre-${ent.id}` : ent.id}
-          points={pts}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={isPreview ? 2.4 : isSelected ? (ent.strokeWidth ?? 1.5) + 0.9 : ent.strokeWidth ?? 1.5}
-          strokeDasharray={dash}
-          vectorEffect="non-scaling-stroke"
-          {...commonProps}
-        />
-      );
-    }
-
-    if (ent.type === 'HATCH' && ent.points) {
+    if ((ent.type === 'LINE' || ent.type === 'LWPOLYLINE') && ent.points?.length) {
       const pts = ent.points.map((p) => `${p.x},${p.y}`).join(' ');
-      return (
-        <polygon
-          key={ent.id}
-          points={pts}
-          fill="url(#hatchPattern)"
-          stroke={stroke}
-          strokeWidth={isSelected ? 1.8 : 0.9}
-          vectorEffect="non-scaling-stroke"
-          {...commonProps}
-        />
-      );
+      if (ent.closed) {
+        return <polygon key={ent.id} points={pts} fill={isSelected ? 'rgba(26,115,232,0.08)' : 'none'} stroke={stroke} strokeWidth={sw} strokeDasharray={ent.dashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
+      }
+      return <polyline key={ent.id} points={pts} fill="none" stroke={stroke} strokeWidth={sw} strokeDasharray={ent.dashed ? '6 4' : undefined} vectorEffect="non-scaling-stroke" {...clickProps} />;
     }
-
-    if (ent.type === 'CIRCLE' && ent.center && ent.radius) {
-      return (
-        <circle
-          key={ent.id}
-          cx={ent.center.x}
-          cy={ent.center.y}
-          r={ent.radius}
-          fill={isSelected ? 'rgba(26,115,232,0.14)' : 'none'}
-          stroke={stroke}
-          strokeWidth={isSelected ? 2.2 : ent.strokeWidth ?? 1.4}
-          vectorEffect="non-scaling-stroke"
-          {...commonProps}
-        />
-      );
+    if (ent.type === 'HATCH' && ent.points?.length) {
+      return <polygon key={ent.id} points={ent.points.map((p) => `${p.x},${p.y}`).join(' ')} fill="url(#hatchPattern)" stroke={stroke} strokeWidth={isSelected ? 1.8 : 0.9} vectorEffect="non-scaling-stroke" {...clickProps} />;
     }
-
+    if (ent.type === 'CIRCLE' && ent.center && typeof ent.radius === 'number') {
+      return <circle key={ent.id} cx={ent.center.x} cy={ent.center.y} r={ent.radius} fill={isSelected ? 'rgba(26,115,232,0.12)' : 'none'} stroke={stroke} strokeWidth={sw} vectorEffect="non-scaling-stroke" {...clickProps} />;
+    }
     if (ent.type === 'TEXT' && ent.points?.[0]) {
-      const p = ent.points[0];
       return (
-        <text
-          key={ent.id}
-          x={p.x}
-          y={p.y}
-          fill={stroke}
-          fontSize={ent.fontSize ?? 6}
-          fontFamily="JetBrains Mono, monospace"
-          fontWeight={isSelected ? 600 : 400}
-          {...commonProps}
-        >
+        <text key={ent.id} x={ent.points[0].x} y={ent.points[0].y} fill={stroke} fontSize={ent.fontSize ?? 4.2} fontFamily="JetBrains Mono, monospace" fontWeight={isSelected ? 600 : 400} {...clickProps}>
           {ent.text}
         </text>
       );
     }
-
     return null;
   };
 
   return (
     <div
-      className="lino-shell"
+      className="studio-shell"
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragActive) setDragActive(true);
       }}
       onDragLeave={() => setDragActive(false)}
-      onDrop={handleDrop}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        const f = e.dataTransfer.files?.[0];
+        if (f) openLocalFile(f);
+      }}
     >
       <input
         ref={fileInputRef}
@@ -691,16 +499,16 @@ export default function App() {
         accept=".dwg,.dxf"
         style={{ display: 'none' }}
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) openLocalFile(file);
+          const f = e.target.files?.[0];
+          if (f) openLocalFile(f);
           e.target.value = '';
         }}
       />
 
-      {/* Full-bleed Drafting Canvas */}
+      {/* Full-Bleed Drafting Canvas */}
       <svg
         ref={svgRef}
-        className={`canvas-viewport ${isPanning ? 'panning' : ''}`}
+        className="canvas-viewport"
         style={{ cursor: isPanning ? 'grabbing' : mode === 'redline' ? 'copy' : 'crosshair' }}
         onWheel={handleWheel}
         onPointerDown={handlePointerDown}
@@ -719,88 +527,45 @@ export default function App() {
             <path d="M 64 0 L 0 0 0 64" fill="none" stroke="var(--surface-grid-major)" strokeWidth="1" />
           </pattern>
           <pattern id="hatchPattern" width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
-            <line
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="6"
-              stroke={isDark ? 'rgba(250,204,21,0.35)' : 'rgba(202,138,4,0.35)'}
-              strokeWidth="1"
-            />
+            <line x1="0" y1="0" x2="0" y2="6" stroke={isDark ? 'rgba(250,204,21,0.28)' : 'rgba(202,138,4,0.28)'} strokeWidth="1" />
           </pattern>
         </defs>
-
         <rect width="100%" height="100%" fill="url(#gridMajor)" />
 
         <g transform={`translate(${viewportSize.width / 2 + view.x}, ${viewportSize.height / 2 + view.y}) scale(${view.zoom})`}>
-          <line x1="-6" y1="0" x2="6" y2="0" stroke="var(--text-muted)" strokeWidth="0.6" />
-          <line x1="0" y1="-6" x2="0" y2="6" stroke="var(--text-muted)" strokeWidth="0.6" />
-          {scene.entities.map((ent) => renderEntity(ent))}
-          {pendingProposal === 'sidewalk' &&
-            !hasSidewalk &&
-            SIDEWALK_OFFSET_ENTITIES.map((ent) => renderEntity(ent, true))}
-
-          {/* Redline Comment Pins */}
+          {scene.entities.map(renderEntity)}
           {pins.map((pin) => (
             <g
               key={pin.id}
               onClick={(e) => {
                 e.stopPropagation();
                 setMode('redline');
-                setPanelOpen(true);
+                setDrawerOpen(true);
+                setDrawerTab('pins');
               }}
               style={{ cursor: 'pointer' }}
             >
-              <circle cx={pin.x} cy={pin.y} r="6.5" fill={pinColor(pin)} stroke="#ffffff" strokeWidth="1.4" />
-              <text
-                x={pin.x}
-                y={pin.y + 2.3}
-                textAnchor="middle"
-                fill="#ffffff"
-                fontSize="6.5"
-                fontFamily="Inter, sans-serif"
-                fontWeight="700"
-              >
+              <circle cx={pin.x} cy={pin.y} r="5.5" fill={pinColor(pin)} stroke="#ffffff" strokeWidth="1.2" />
+              <text x={pin.x} y={pin.y + 1.9} textAnchor="middle" fill="#ffffff" fontSize="5.6" fontFamily="Inter, sans-serif" fontWeight="700">
                 {pin.number}
               </text>
             </g>
           ))}
-
-          {/* Pending New Pin Marker */}
           {pendingPinCoords && (
-            <circle
-              cx={pendingPinCoords.x}
-              cy={-pendingPinCoords.y}
-              r="7"
-              fill="rgba(26,115,232,0.22)"
-              stroke="#1a73e8"
-              strokeWidth="1.4"
-              strokeDasharray="2 2"
-            />
+            <circle cx={pendingPinCoords.x} cy={pendingPinCoords.y} r="6" fill="rgba(26,115,232,0.18)" stroke="#1a73e8" strokeWidth="1.2" strokeDasharray="2 2" />
           )}
-
-          {/* Live Line / Rect Rubber-Band Preview */}
           {mode === 'edit' && drawStart && editTool === 'line' && (
-            <line
-              x1={drawStart.x}
-              y1={drawStart.y}
-              x2={cursorWorld.x}
-              y2={-cursorWorld.y}
-              stroke="var(--interactive-primary)"
-              strokeWidth="1.8"
-              strokeDasharray="4 3"
-              vectorEffect="non-scaling-stroke"
-            />
+            <line x1={drawStart.x} y1={drawStart.y} x2={cursorWorld.x} y2={cursorWorld.y} stroke="var(--interactive-primary)" strokeWidth="1.6" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
           )}
           {mode === 'edit' && drawStart && editTool === 'rect' && (
             <rect
               x={Math.min(drawStart.x, cursorWorld.x)}
-              y={Math.min(drawStart.y, -cursorWorld.y)}
+              y={Math.min(drawStart.y, cursorWorld.y)}
               width={Math.abs(cursorWorld.x - drawStart.x)}
-              height={Math.abs(-cursorWorld.y - drawStart.y)}
+              height={Math.abs(cursorWorld.y - drawStart.y)}
               fill="rgba(26,115,232,0.08)"
               stroke="var(--interactive-primary)"
-              strokeWidth="1.6"
+              strokeWidth="1.4"
               strokeDasharray="4 3"
               vectorEffect="non-scaling-stroke"
             />
@@ -808,23 +573,28 @@ export default function App() {
         </g>
       </svg>
 
-      {/* Top Bar */}
+      {/* Compact Top Bar */}
       <header className="top-bar float-surface">
-        <div className="brand-group">
+        <div className="bar-group">
           <LinoEmblem isDark={isDark} />
           <span className="wordmark">Lino</span>
           <span className="divider-v" />
-          <span className="file-pill mono">
-            <FileCode2 size={13} />
-            {scene.filename}
-          </span>
-          <span className="privacy-badge">
-            <ShieldCheck size={12} />
-            Local-only · Mock
-          </span>
+          <div className="sheet-switcher" role="tablist" aria-label="Engineering Sheets">
+            {AEC_SHEETS.map((s) => (
+              <button
+                key={s.id}
+                role="tab"
+                aria-selected={sheetId === s.id}
+                className={`sheet-btn mono ${sheetId === s.id ? 'active' : ''}`}
+                title={`${s.code} · ${s.title}`}
+                onClick={() => switchSheet(s.id)}
+              >
+                {s.code}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Center Mode Switcher Pill */}
         <div className="mode-pill" role="tablist" aria-label="Workspace Mode">
           <button
             role="tab"
@@ -832,7 +602,8 @@ export default function App() {
             className={`mode-btn ${mode === 'redline' ? 'active' : ''}`}
             onClick={() => {
               setMode('redline');
-              setPanelOpen(true);
+              setDrawerTab('pins');
+              setDrawerOpen(true);
             }}
           >
             <MessageSquarePlus size={12} />
@@ -842,7 +613,10 @@ export default function App() {
             role="tab"
             aria-selected={mode === 'edit'}
             className={`mode-btn ${mode === 'edit' ? 'active' : ''}`}
-            onClick={() => setMode('edit')}
+            onClick={() => {
+              setMode('edit');
+              setDrawerTab('layers');
+            }}
           >
             <MousePointer2 size={12} />
             Edit
@@ -853,7 +627,8 @@ export default function App() {
             className={`mode-btn ${mode === 'agent' ? 'active' : ''}`}
             onClick={() => {
               setMode('agent');
-              setPanelOpen(true);
+              setDrawerTab('agent');
+              setDrawerOpen(true);
             }}
           >
             <Bot size={12} />
@@ -861,49 +636,24 @@ export default function App() {
           </button>
         </div>
 
-        <div className="actions-group">
-          <button
-            className="icon-btn"
-            title={panelOpen ? 'Hide Left Panel' : 'Show Left Panel'}
-            aria-label="Toggle Left Panel"
-            onClick={() => setPanelOpen((o) => !o)}
-          >
-            {panelOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+        <div className="bar-group">
+          <button className="icon-btn" title="Toggle Studio Drawer" aria-label="Toggle Studio Drawer" aria-pressed={drawerOpen} onClick={() => setDrawerOpen((o) => !o)}>
+            {drawerOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
           </button>
-          <button className="btn-secondary" title="Open local .DWG or .DXF" onClick={() => fileInputRef.current?.click()}>
-            <Upload size={13} />
-            Open
+          <button className="icon-btn" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo" disabled={past.length === 0} onClick={undo}>
+            <Undo2 size={13} />
           </button>
-          <button
-            className="icon-btn"
-            title="Undo (Cmd/Ctrl+Z)"
-            aria-label="Undo"
-            disabled={history.length === 0}
-            style={{ opacity: history.length === 0 ? 0.4 : 1 }}
-            onClick={undo}
-          >
-            <Undo2 size={14} />
+          <button className="icon-btn" title="Redo (Cmd/Ctrl+Shift+Z)" aria-label="Redo" disabled={future.length === 0} onClick={redo}>
+            <Redo2 size={13} />
           </button>
-          <button
-            className="icon-btn"
-            title="Toggle Layers"
-            aria-pressed={layersOpen}
-            onClick={() => setLayersOpen((o) => !o)}
-          >
-            <Layers size={14} />
+          <button className="icon-btn" title="Zoom to Sheet Extents" aria-label="Zoom to Extents" onClick={() => setView(activeSheet.defaultView)}>
+            <Maximize2 size={13} />
           </button>
-          <button className="icon-btn" title="Zoom to Extents" onClick={() => setView(DEFAULT_VIEW)}>
-            <Maximize2 size={14} />
+          <button className="icon-btn" title="Reset Sheet" aria-label="Reset Sheet" onClick={() => switchSheet(activeSheet.id)}>
+            <RotateCcw size={13} />
           </button>
-          <button className="icon-btn" title="Reset Demo" onClick={resetDemo}>
-            <RotateCcw size={14} />
-          </button>
-          <button
-            className="icon-btn"
-            title={isDark ? 'Drafting Paper (Light)' : 'Studio Slate (Dark)'}
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-          >
-            {isDark ? <Sun size={14} /> : <Moon size={14} />}
+          <button className="icon-btn" title={isDark ? 'Drafting Paper (Light)' : 'Studio Slate (Dark)'} aria-label="Toggle Theme" onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}>
+            {isDark ? <Sun size={13} /> : <Moon size={13} />}
           </button>
           <button
             className="btn-primary"
@@ -912,73 +662,117 @@ export default function App() {
               setExportOpen(true);
             }}
           >
-            <Download size={13} />
+            <Download size={12} />
             Export
           </button>
         </div>
       </header>
 
-      {/* Left Panel: Redline Comments OR Agentic AEC */}
-      {panelOpen && (
-        <aside className="agent-panel float-surface" aria-label={mode === 'redline' ? 'Redline Comments' : 'Lino AEC Agent'}>
-          <div className="agent-header">
-            <span className="agent-title">
-              <span className="agent-status-dot" />
-              {mode === 'redline' ? `Redline Review (${openPinCount} open)` : 'Lino Agent'}
-            </span>
-            <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              {mode === 'redline' ? 'click map to pin' : 'local-first · ⌘K'}
-            </span>
+      {/* Dismissible Open .DWG / .DXF Pill */}
+      {showUploadPill && !dragActive && (
+        <div className="upload-hint-pill float-surface">
+          <span>{activeSheet.discipline} · Local-only (0 bytes uploaded)</span>
+          <button className="upload-hint-link" onClick={() => fileInputRef.current?.click()}>
+            <Upload size={11} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+            Open .DWG / .DXF
+          </button>
+          <button className="upload-hint-close" aria-label="Dismiss hint" onClick={() => setShowUploadPill(false)}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {/* Collapsible Left Studio Drawer */}
+      {drawerOpen && (
+        <aside className="left-drawer float-surface" aria-label="Studio Drawer">
+          <div className="drawer-tabs" role="tablist">
+            <button role="tab" aria-selected={drawerTab === 'layers'} className={`drawer-tab ${drawerTab === 'layers' ? 'active' : ''}`} onClick={() => setDrawerTab('layers')}>
+              Layers ({scene.layers.length})
+            </button>
+            <button role="tab" aria-selected={drawerTab === 'pins'} className={`drawer-tab ${drawerTab === 'pins' ? 'active' : ''}`} onClick={() => setDrawerTab('pins')}>
+              Pins ({openPinCount})
+            </button>
+            <button role="tab" aria-selected={drawerTab === 'agent'} className={`drawer-tab ${drawerTab === 'agent' ? 'active' : ''}`} onClick={() => setDrawerTab('agent')}>
+              Agent
+            </button>
+            <button role="tab" aria-selected={drawerTab === 'info'} className={`drawer-tab ${drawerTab === 'info' ? 'active' : ''}`} onClick={() => setDrawerTab('info')}>
+              Info
+            </button>
           </div>
 
-          {mode === 'redline' ? (
-            <>
-              <div className="agent-body">
+          <div className="drawer-body">
+            {drawerTab === 'layers' && (
+              <>
+                <span className="section-label">{scene.filename}</span>
+                {scene.layers.map((layer) => (
+                  <button
+                    key={layer.id}
+                    className={`layer-row ${layer.visible ? '' : 'hidden-layer'}`}
+                    aria-pressed={layer.visible}
+                    onClick={() => toggleLayer(layer.id)}
+                  >
+                    <span className="layer-swatch" style={{ background: isDark ? layer.colorDark : layer.colorLight }} />
+                    <span className="layer-name mono">{layer.name}</span>
+                    <span className="layer-count mono">{entityCounts.get(layer.id) ?? 0}</span>
+                    {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                  </button>
+                ))}
+              </>
+            )}
+
+            {drawerTab === 'pins' && (
+              <>
                 {pendingPinCoords && (
-                  <div className="proposal-card">
-                    <div className="proposal-title">
-                      New Pin at ({Math.round(pendingPinCoords.x)}, {Math.round(pendingPinCoords.y)})
-                    </div>
+                  <div className="receipt-card" style={{ borderColor: 'var(--interactive-primary)' }}>
+                    <span className="section-label" style={{ color: 'var(--interactive-primary)' }}>
+                      New Pin ({Math.round(pendingPinCoords.x)}, {Math.round(pendingPinCoords.y)})
+                    </span>
                     <input
-                      className="agent-input"
+                      className="studio-input"
                       autoFocus
                       value={draftPinText}
                       onChange={(e) => setDraftPinText(e.target.value)}
-                      placeholder="Write comment for junior engineer..."
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') addPin();
-                      }}
+                      placeholder="Write review note..."
+                      onKeyDown={(e) => e.key === 'Enter' && addPin()}
                     />
-                    <div className="proposal-actions">
-                      <button className="btn-primary" style={{ flex: 1, height: 28, fontSize: 11 }} onClick={addPin}>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn-primary" style={{ flex: 1, height: 26 }} onClick={addPin}>
                         Drop Pin
                       </button>
-                      <button className="btn-secondary" style={{ height: 28, fontSize: 11 }} onClick={() => setPendingPinCoords(null)}>
+                      <button className="btn-secondary" style={{ height: 26 }} onClick={() => setPendingPinCoords(null)}>
                         Cancel
                       </button>
                     </div>
                   </div>
                 )}
-
                 {pins.map((pin) => (
                   <div key={pin.id} className={`pin-card ${pin.resolved ? 'resolved' : ''}`}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span className="pin-badge" style={{ background: pinColor(pin) }}>
                         {pin.number}
                       </span>
                       <strong style={{ fontSize: 11, flex: 1 }}>{pin.author}</strong>
-                      <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                      <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                         {pin.createdAt}
                       </span>
                     </div>
-                    <div style={{ color: 'var(--text-primary)', lineHeight: 1.35 }}>{pin.text}</div>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                    <div style={{ lineHeight: 1.35 }}>{pin.text}</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         className="btn-secondary"
-                        style={{ height: 24, fontSize: 10, padding: '0 8px' }}
+                        style={{ height: 22, fontSize: 10, padding: '0 7px' }}
                         onClick={() =>
-                          setPins((prev) =>
-                            prev.map((p) => (p.id === pin.id ? { ...p, resolved: !p.resolved } : p)),
+                          runBatch(
+                            {
+                              schema_version: DSL_VERSION,
+                              pack: 'redline',
+                              intent_summary: `${pin.resolved ? 'Reopen' : 'Resolve'} pin #${pin.number}`,
+                              confidence: 1,
+                              abstain_reason: null,
+                              commands: [{ tool: 'update_pin_status', args: { pinNumbers: [pin.number], resolved: !pin.resolved } }],
+                            },
+                            'redline-ui',
+                            `${pin.resolved ? 'Reopen' : 'Resolve'} pin #${pin.number}`,
                           )
                         }
                       >
@@ -986,176 +780,115 @@ export default function App() {
                       </button>
                       <button
                         className="btn-secondary"
-                        style={{ height: 24, fontSize: 10, padding: '0 8px', color: 'var(--signal-err)' }}
-                        onClick={() => setPins((prev) => prev.filter((p) => p.id !== pin.id))}
+                        style={{ height: 22, fontSize: 10, padding: '0 7px', color: 'var(--signal-err)' }}
+                        onClick={() =>
+                          runBatch(
+                            {
+                              schema_version: DSL_VERSION,
+                              pack: 'redline',
+                              intent_summary: `Delete pin #${pin.number}`,
+                              confidence: 1,
+                              abstain_reason: null,
+                              commands: [{ tool: 'delete_pins', args: { pinNumbers: [pin.number] } }],
+                            },
+                            'redline-ui',
+                            `Delete pin #${pin.number}`,
+                          )
+                        }
                       >
                         Delete
                       </button>
                     </div>
                   </div>
                 ))}
-              </div>
+              </>
+            )}
 
-              <div className="agent-composer">
-                <button
-                  className="btn-primary"
-                  style={{ width: '100%', height: 34 }}
-                  onClick={() => handleExport('pdf')}
-                >
-                  <Download size={13} />
-                  Export Commented PDF Report
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="agent-body">
-                <span className="section-label">Agentic AEC Workflows</span>
-                <div className="goal-grid">
-                  {AGENT_GOALS.map((g) => (
-                    <button key={g.title} className="goal-card" onClick={() => runAgentGoal(g.prompt)}>
-                      <div>
-                        <div className="goal-card-title">{g.title}</div>
-                        <div className="goal-card-desc">{g.desc}</div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {messages.length > 0 && <span className="section-label" style={{ marginTop: 4 }}>Activity</span>}
-                {messages.map((msg) => (
-                  <div key={msg.id} className={`agent-msg ${msg.role}`}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)' }}>
-                      <strong>{msg.role === 'user' ? 'Engineer' : 'Lino Agent'}</strong>
-                      <span className="mono">{msg.timestamp}</span>
+            {drawerTab === 'agent' && (
+              <>
+                <span className="section-label">Deterministic Workflows</span>
+                {QUICK_GOALS.map((g) => (
+                  <button key={g.title} className="goal-card" onClick={() => handleAgentSubmit(g.prompt)}>
+                    <div className="goal-title">{g.title}</div>
+                    <div className="goal-desc">{g.desc}</div>
+                  </button>
+                ))}
+                {receipts.length > 0 && <span className="section-label" style={{ marginTop: 6 }}>Execution Log</span>}
+                {receipts.map((r) => (
+                  <div key={r.id} className="receipt-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10, color: 'var(--text-muted)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: r.ok ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
+                        <CheckCircle2 size={10} />
+                        {r.pack} · {r.source}
+                      </span>
+                      <span className="mono">{r.tokens} tok</span>
                     </div>
-                    <div>{msg.text}</div>
-                    {msg.steps && (
-                      <div className="step-list">
-                        {msg.steps.map((s) => (
-                          <div key={s.label} className="step-item mono">
-                            {s.status === 'done' ? (
-                              <CheckCircle2 size={11} color="var(--signal-ok)" />
-                            ) : (
-                              <AlertTriangle size={11} color="var(--signal-warn)" />
-                            )}
-                            <span>{s.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {msg.proposal && (
-                      <div className="proposal-card">
-                        <div className="proposal-title">{msg.proposal.title}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{msg.proposal.summary}</div>
-                        {msg.proposal.applied ? (
-                          <div className="mono" style={{ fontSize: 10, color: 'var(--signal-ok)' }}>
-                            ✓ Applied to canvas (Cmd/Ctrl+Z to undo)
-                          </div>
-                        ) : msg.proposal.discarded ? (
-                          <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                            Discarded
-                          </div>
-                        ) : (
-                          <div className="proposal-actions">
-                            <button
-                              className="btn-primary"
-                              style={{ flex: 1, height: 28, fontSize: 11 }}
-                              onClick={() => applyProposal(msg.id, msg.proposal!.type)}
-                            >
-                              Apply Changes
-                            </button>
-                            <button
-                              className="btn-secondary"
-                              style={{ height: 28, fontSize: 11 }}
-                              onClick={() => discardProposal(msg.id)}
-                            >
-                              Discard
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <div style={{ color: 'var(--text-primary)', lineHeight: 1.35 }}>{r.summary}</div>
                   </div>
                 ))}
-                <div ref={threadEndRef} />
+              </>
+            )}
+            {drawerTab === 'info' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="section-label">PDF Title Block Details</div>
+                {[
+                  { key: 'projectName', label: 'Project Name' },
+                  { key: 'projectNumber', label: 'Project No.' },
+                  { key: 'clientName', label: 'Client' },
+                  { key: 'drawerName', label: 'Drawn By' },
+                  { key: 'reviewerName', label: 'Checked By' },
+                  { key: 'revision', label: 'Revision' },
+                  { key: 'issueDate', label: 'Issue Date' },
+                  { key: 'sheetScale', label: 'Scale' },
+                  { key: 'status', label: 'Submission Status' },
+                ].map(({ key, label }) => (
+                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      {label}
+                    </span>
+                    <input
+                      type="text"
+                      value={projectMeta[key as keyof ProjectMeta]}
+                      onChange={(e) => setProjectMeta((prev) => ({ ...prev, [key]: e.target.value }))}
+                      style={{
+                        width: '100%',
+                        padding: '5px 7px',
+                        fontSize: 11.5,
+                        borderRadius: 5,
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-surface)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </label>
+                ))}
               </div>
-
-              <form
-                className="agent-composer"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runAgentGoal(prompt);
-                }}
-              >
-                <input
-                  ref={inputRef}
-                  className="agent-input"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="Assign an AEC goal to the agent..."
-                />
-                <button type="submit" className="btn-primary" style={{ height: 32, padding: '0 10px' }} aria-label="Send goal">
-                  <Send size={13} />
-                </button>
-              </form>
-            </>
-          )}
-        </aside>
-      )}
-
-      {/* Live AEC Metrics Strip (Top Right) */}
-      <div className="metrics-strip">
-        <div className="metric-chip float-surface">
-          <span className="metric-label">Open Pins</span>
-          <span className="metric-value mono" style={{ color: openPinCount > 0 ? 'var(--signal-warn)' : 'var(--signal-ok)' }}>
-            {openPinCount} / {pins.length}
-          </span>
-        </div>
-        <div className="metric-chip float-surface">
-          <span className="metric-label">ROW Width</span>
-          <span className="metric-value mono">64.0 m</span>
-        </div>
-        <div className="metric-chip float-surface">
-          <span className="metric-label">Sidewalks</span>
-          <span className="metric-value mono" style={{ color: hasSidewalk ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
-            {hasSidewalk ? '2.0 m ✓' : 'Missing'}
-          </span>
-        </div>
-      </div>
-
-      {/* Layers Drawer (Right) */}
-      {layersOpen && (
-        <aside className="layers-drawer float-surface" aria-label="Layers">
-          <div className="drawer-header">
-            <span>Layers ({scene.layers.length})</span>
-            <span className="mono">{scene.entities.length} obj</span>
+            )}
           </div>
-          <div className="layers-list">
-            {scene.layers.map((layer) => (
-              <button
-                key={layer.id}
-                className={`layer-row ${layer.visible ? '' : 'hidden-layer'}`}
-                aria-pressed={layer.visible}
-                onClick={() => toggleLayer(layer.id)}
-              >
-                <span className="layer-swatch" style={{ background: isDark ? layer.colorDark : layer.colorLight }} />
-                <span className="layer-name mono">{layer.name}</span>
-                <span className="layer-count mono">{entityCounts.get(layer.id) ?? 0}</span>
-                {layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+
+          <div className="drawer-footer">
+            {drawerTab === 'pins' || drawerTab === 'info' ? (
+              <button className="btn-primary" style={{ width: '100%' }} onClick={() => exportScene(scene, 'pdf', pins, projectMeta).then(setExportMessage)}>
+                <Download size={12} />
+                Export Official PDF Sheet
               </button>
-            ))}
+            ) : (
+              <button className="btn-secondary" style={{ width: '100%' }} onClick={() => fileInputRef.current?.click()}>
+                <Upload size={12} />
+                Open local .DWG / .DXF
+              </button>
+            )}
           </div>
         </aside>
       )}
 
-      {/* Entity Properties Popover */}
+      {/* Right-Side Properties Inspector (Progressive Disclosure) */}
       {selectedEntity && (
         <aside className="props-panel float-surface" aria-label="Entity Properties">
-          <div className="drawer-header">
+          <div className="props-header">
             <span>Properties</span>
-            <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => setSelectedId(null)} title="Close">
-              <X size={12} />
+            <button className="icon-btn" style={{ width: 20, height: 20 }} onClick={() => setSelectedId(null)} aria-label="Close Properties">
+              <X size={11} />
             </button>
           </div>
           <div className="props-body">
@@ -1185,12 +918,20 @@ export default function App() {
             )}
             <button
               className="btn-secondary"
-              style={{ marginTop: 4, color: 'var(--signal-err)' }}
+              style={{ color: 'var(--signal-err)', marginTop: 2 }}
               onClick={() => {
-                commitScene((prev) => ({
-                  ...prev,
-                  entities: prev.entities.filter((e) => e.id !== selectedEntity.id),
-                }));
+                runBatch(
+                  {
+                    schema_version: DSL_VERSION,
+                    pack: 'drafting',
+                    intent_summary: `Delete ${selectedEntity.id}`,
+                    confidence: 1,
+                    abstain_reason: null,
+                    commands: [{ tool: 'delete_entities', args: { entityIds: [selectedEntity.id] } }],
+                  },
+                  'direct-edit',
+                  `Delete ${selectedEntity.id}`,
+                );
                 setSelectedId(null);
               }}
             >
@@ -1201,136 +942,67 @@ export default function App() {
         </aside>
       )}
 
-      {/* Floating Edit Tool Pill (Select / Line / Rect / Delete) */}
-      {mode === 'edit' && hasOpened && (
-        <div className="edit-toolbar float-surface" role="toolbar" aria-label="Drawing Tools">
-          <button
-            className={`edit-tool-btn ${editTool === 'select' ? 'active' : ''}`}
-            onClick={() => {
-              setEditTool('select');
-              setDrawStart(null);
-            }}
-          >
-            <MousePointer2 size={13} />
-            Select
-          </button>
-          <button
-            className={`edit-tool-btn ${editTool === 'line' ? 'active' : ''}`}
-            onClick={() => {
-              setEditTool('line');
-              setDrawStart(null);
-              setSelectedId(null);
-            }}
-          >
-            <Minus size={13} />
-            Line
-          </button>
-          <button
-            className={`edit-tool-btn ${editTool === 'rect' ? 'active' : ''}`}
-            onClick={() => {
-              setEditTool('rect');
-              setDrawStart(null);
-              setSelectedId(null);
-            }}
-          >
-            <Square size={13} />
-            Rect
-          </button>
-          {selectedId && (
-            <button
-              className="edit-tool-btn"
-              style={{ color: 'var(--signal-err)' }}
-              onClick={() => {
-                commitScene((prev) => ({
-                  ...prev,
-                  entities: prev.entities.filter((e) => e.id !== selectedId),
-                }));
-                setSelectedId(null);
-              }}
-            >
-              <Trash2 size={13} />
-              Delete
+      {/* Minimal Bottom-Center Floating Dock */}
+      <div className="bottom-dock float-surface" role="toolbar" aria-label="Primary Tools">
+        {mode === 'edit' && (
+          <>
+            <button className={`dock-btn ${editTool === 'select' ? 'active' : ''}`} onClick={() => { setEditTool('select'); setDrawStart(null); }}>
+              <MousePointer2 size={12} />
+              Select
             </button>
-          )}
-        </div>
-      )}
+            <button className={`dock-btn ${editTool === 'line' ? 'active' : ''}`} onClick={() => { setEditTool('line'); setDrawStart(null); setSelectedId(null); }}>
+              <Minus size={12} />
+              Line
+            </button>
+            <button className={`dock-btn ${editTool === 'rect' ? 'active' : ''}`} onClick={() => { setEditTool('rect'); setDrawStart(null); setSelectedId(null); }}>
+              <Square size={12} />
+              Rect
+            </button>
+          </>
+        )}
+        {mode === 'redline' && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '0 8px', fontSize: 11.5, color: 'var(--text-secondary)' }}>
+            <MessageSquarePlus size={13} color="var(--interactive-primary)" />
+            <span>Click anywhere on the sheet to drop a review pin</span>
+          </div>
+        )}
+        {mode === 'agent' && (
+          <form
+            className="dock-prompt-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAgentSubmit(prompt);
+            }}
+          >
+            <Bot size={14} color="var(--interactive-primary)" />
+            <input
+              ref={promptInputRef}
+              className="dock-prompt-input"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="offset CURB 2m outward onto SIDEWALK, or hide HATCH..."
+            />
+            <button type="submit" className="btn-primary" style={{ height: 28, padding: '0 10px' }} aria-label="Run command">
+              <Send size={12} />
+            </button>
+          </form>
+        )}
+      </div>
 
-      {/* Telemetry HUD */}
+      {/* Bottom-Right Coordinate Telemetry HUD */}
       <div className="hud-telemetry float-surface mono">
-        <span>X {cursorWorld.x.toFixed(2)}</span>
-        <span>Y {cursorWorld.y.toFixed(2)}</span>
-        <span style={{ color: 'var(--text-muted)' }}>{scene.units}</span>
+        <span>X {cursorWorld.x.toFixed(1)}</span>
+        <span>Y {(-cursorWorld.y).toFixed(1)}</span>
+        <span style={{ color: 'var(--text-muted)' }}>{activeSheet.scaleLabel}</span>
         <span style={{ color: 'var(--text-muted)' }}>{Math.round(view.zoom * 100)}%</span>
       </div>
 
-      {/* Upload-first Welcome Card with 3-Persona Picker */}
-      {!hasOpened && !dragActive && (
-        <div className="modal-backdrop" style={{ background: 'rgba(5, 28, 44, 0.16)' }}>
-          <div className="modal-card float-surface" style={{ width: 'min(560px, calc(100% - 32px))', textAlign: 'center', alignItems: 'center', gap: 14 }}>
-            <div style={{ display: 'inline-flex', padding: 10, borderRadius: 10, background: 'var(--surface-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--interactive-primary)' }}>
-              <Upload size={20} />
-            </div>
-            <h1 className="modal-title" style={{ fontSize: 19 }}>Drop a DWG or DXF — review, comment, or edit locally</h1>
-            <p className="modal-desc">
-              Zero install. Zero cloud uploads. Built for managers sending commented PDFs, engineers running checks, and architects prepping client sheets.
-            </p>
-            <button className="btn-primary" style={{ width: '100%', height: 38 }} onClick={() => fileInputRef.current?.click()}>
-              <Upload size={14} />
-              Open local .DWG / .DXF file
-            </button>
-
-            <span className="section-label" style={{ marginTop: 2 }}>Or jump into a sample role</span>
-            <div className="persona-grid">
-              <button
-                className="persona-card"
-                onClick={() => {
-                  setMode('redline');
-                  setPanelOpen(true);
-                  setHasOpened(true);
-                }}
-              >
-                <strong style={{ fontSize: 12 }}>Manager / Reviewer</strong>
-                <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                  Drop pinned comments & export commented PDF
-                </span>
-              </button>
-              <button
-                className="persona-card"
-                onClick={() => {
-                  setMode('agent');
-                  setPanelOpen(true);
-                  setHasOpened(true);
-                }}
-              >
-                <strong style={{ fontSize: 12 }}>Civil / Traffic</strong>
-                <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                  Run sidewalk ROW & utility conflict checks
-                </span>
-              </button>
-              <button
-                className="persona-card"
-                onClick={() => {
-                  setMode('edit');
-                  setLayersOpen(true);
-                  setHasOpened(true);
-                }}
-              >
-                <strong style={{ fontSize: 12 }}>Architect / Planner</strong>
-                <span style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                  Inspect, toggle layers & export clean SVG
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Drag Active Overlay */}
+      {/* Drag Overlay */}
       {dragActive && (
         <div className="modal-backdrop" style={{ pointerEvents: 'none', border: '2px dashed var(--interactive-primary)' }}>
-          <div className="modal-card float-surface" style={{ alignItems: 'center', textAlign: 'center' }}>
+          <div className="modal-card float-surface" style={{ textAlign: 'center' }}>
             <h2 className="modal-title">Drop .DWG or .DXF file</h2>
-            <p className="modal-desc">Stays 100% in browser memory (LibreDWG WASM queued in Phase 1).</p>
+            <p className="modal-desc">Stays 100% local in browser memory.</p>
           </div>
         </div>
       )}
@@ -1340,36 +1012,24 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setExportOpen(false)}>
           <div className="modal-card float-surface" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 className="modal-title">Export Drawing</h2>
-              <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setExportOpen(false)}>
-                <X size={13} />
+              <h2 className="modal-title">Export {activeSheet.code}</h2>
+              <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setExportOpen(false)} aria-label="Close Export">
+                <X size={12} />
               </button>
             </div>
             <p className="modal-desc">
-              <strong>.PDF</strong> opens a print-ready report with numbered comments. <strong>.SVG</strong> downloads locally with pins.
+              <strong>.PDF</strong> opens a print-ready sheet with numbered review pins. <strong>.SVG</strong> downloads vector geometry locally.
             </p>
             <div className="export-options">
               {(['pdf', 'svg', 'dxf'] as ExportFormat[]).map((fmt) => (
-                <button key={fmt} className="export-option" onClick={() => handleExport(fmt)}>
+                <button key={fmt} className="export-option" onClick={() => exportScene(scene, fmt, pins, projectMeta).then(setExportMessage)}>
                   <strong className="mono">.{fmt.toUpperCase()}</strong>
-                  <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                    {fmt === 'pdf' ? 'Commented' : fmt === 'svg' ? 'Live' : 'TODO'}
-                  </span>
+                  <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{fmt === 'pdf' ? 'Commented' : fmt === 'svg' ? 'Vector' : 'TODO'}</span>
                 </button>
               ))}
             </div>
             {exportMessage && (
-              <div
-                className="mono"
-                style={{
-                  fontSize: 11,
-                  padding: '8px 10px',
-                  borderRadius: 6,
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
+              <div className="mono" style={{ fontSize: 10.5, padding: '8px 10px', borderRadius: 6, background: 'var(--surface-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--text-secondary)' }}>
                 {exportMessage}
               </div>
             )}
