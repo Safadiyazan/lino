@@ -126,6 +126,7 @@ export default function App() {
   const [osnapEnabled, setOsnapEnabled] = useState(true);
   const [activeSnap, setActiveSnap] = useState<SnapResult | null>(null);
   const [draggingGrip, setDraggingGrip] = useState<{ entityId: string; pointIndex: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
 
   const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
   const [draftPinText, setDraftPinText] = useState('');
@@ -570,6 +571,13 @@ export default function App() {
         if (mode === 'redline') return;
         e.stopPropagation();
         setSelectedId(ent.id);
+        setContextMenu(null);
+      },
+      onContextMenu: (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedId(ent.id);
+        setContextMenu({ x: e.clientX, y: e.clientY, entityId: ent.id });
       },
       style: { cursor: mode === 'redline' ? 'copy' : 'pointer' },
     };
@@ -1340,6 +1348,133 @@ export default function App() {
           Agent
         </button>
       )}
+
+      {/* Right-Click Element Context Menu */}
+      {contextMenu && (() => {
+        const target = scene.entities.find((e) => e.id === contextMenu.entityId);
+        if (!target) return null;
+        const pushUndo = () => {
+          setPast((p) => [...p.slice(-19), { scene, pins }]);
+          setFuture([]);
+        };
+        const closeMenu = () => setContextMenu(null);
+        const menuLeft = Math.min(contextMenu.x, Math.max(12, viewportSize.width - 216));
+        const menuTop = Math.min(contextMenu.y, Math.max(12, viewportSize.height - 340));
+
+        const bringToFront = () => {
+          pushUndo();
+          setScene((prev) => ({
+            ...prev,
+            entities: [...prev.entities.filter((e) => e.id !== target.id), target],
+          }));
+          closeMenu();
+        };
+
+        const sendToBack = () => {
+          pushUndo();
+          setScene((prev) => ({
+            ...prev,
+            entities: [target, ...prev.entities.filter((e) => e.id !== target.id)],
+          }));
+          closeMenu();
+        };
+
+        const duplicateEntity = (delta: number) => {
+          pushUndo();
+          const newId = `${target.id}-dup-${Date.now()}`;
+          const cloned: CadEntity = {
+            ...target,
+            id: newId,
+            handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+            center: target.center ? { x: target.center.x + delta, y: target.center.y + delta } : undefined,
+            radius: target.type === 'CIRCLE' && target.radius ? target.radius + (delta > 6 ? 2 : 0) : target.radius,
+            points: target.points?.map((p) => ({ x: p.x + delta, y: p.y + delta })),
+          };
+          setScene((prev) => ({ ...prev, entities: [...prev.entities, cloned] }));
+          setSelectedId(newId);
+          closeMenu();
+        };
+
+        const offsetDuplicate = () => {
+          pushUndo();
+          const newId = `${target.id}-off-${Date.now()}`;
+          const d = 10; // 1.0 m parallel offset at 1:100
+          let cloned: CadEntity;
+          if (target.type === 'CIRCLE' && target.radius) {
+            cloned = {
+              ...target,
+              id: newId,
+              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+              radius: target.radius + d / 2,
+            };
+          } else if (target.points && target.points.length >= 2) {
+            const p0 = target.points[0];
+            const p1 = target.points[1];
+            const len = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+            const nx = -(p1.y - p0.y) / len;
+            const ny = (p1.x - p0.x) / len;
+            cloned = {
+              ...target,
+              id: newId,
+              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+              points: target.points.map((p) => ({ x: Math.round((p.x + nx * d) * 100) / 100, y: Math.round((p.y + ny * d) * 100) / 100 })),
+            };
+          } else {
+            cloned = {
+              ...target,
+              id: newId,
+              handle: `0x${Math.floor(Math.random() * 0xffff).toString(16)}`,
+              points: target.points?.map((p) => ({ x: p.x + d, y: p.y + d })),
+            };
+          }
+          setScene((prev) => ({ ...prev, entities: [...prev.entities, cloned] }));
+          setSelectedId(newId);
+          closeMenu();
+        };
+
+        const assignLayer = (layerId: string) => {
+          pushUndo();
+          setScene((prev) => ({
+            ...prev,
+            entities: prev.entities.map((e) => (e.id === target.id ? { ...e, layerId } : e)),
+          }));
+          closeMenu();
+        };
+
+        const deleteTarget = () => {
+          pushUndo();
+          setScene((prev) => ({ ...prev, entities: prev.entities.filter((e) => e.id !== target.id) }));
+          setSelectedId(null);
+          closeMenu();
+        };
+
+        return (
+          <>
+            <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={closeMenu} onContextMenu={(e) => { e.preventDefault(); closeMenu(); }} />
+            <div className="context-menu" style={{ left: menuLeft, top: menuTop }} role="menu" aria-label="Element Actions">
+              <div className="ctx-label">{target.type} · {target.handle}</div>
+              <button className="ctx-item" role="menuitem" onClick={bringToFront}>Bring to Front</button>
+              <button className="ctx-item" role="menuitem" onClick={sendToBack}>Send to Back</button>
+              <div className="ctx-sep" />
+              <button className="ctx-item" role="menuitem" onClick={() => duplicateEntity(6)}>Duplicate</button>
+              <button className="ctx-item" role="menuitem" onClick={offsetDuplicate}>Offset Duplicate (+1.0 m)</button>
+              <div className="ctx-sep" />
+              <div className="ctx-label">Assign to Layer</div>
+              {scene.layers.map((l) => (
+                <button key={l.id} className="ctx-item" role="menuitem" onClick={() => assignLayer(l.id)}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span className="ctx-swatch" style={{ background: isDark ? l.colorDark : l.colorLight }} />
+                    {l.name}
+                  </span>
+                  {target.layerId === l.id && <span style={{ color: 'var(--interactive-primary)', fontWeight: 700 }}>✓</span>}
+                </button>
+              ))}
+              <div className="ctx-sep" />
+              <button className="ctx-item danger" role="menuitem" onClick={deleteTarget}>Delete Element</button>
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }
