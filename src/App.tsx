@@ -34,6 +34,7 @@ import {
 import { AEC_SHEETS, type AecSheet } from './data/aecSheets.ts';
 import { executeCommandBatch } from './engine/cadEngine.ts';
 import { DSL_VERSION, type LinoCommandBatch } from './engine/dslSchema.ts';
+import { parseDwgToScene } from './engine/dwgParser.ts';
 import { parseDxfToScene } from './engine/dxfParser.ts';
 import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
 import { applyOrtho, findObjectSnap, getEntityGrips, type SnapResult } from './engine/snaps.ts';
@@ -507,53 +508,77 @@ export default function App() {
       return;
     }
 
-    // Binary .DWG fallback: open a fresh editable sheet tab so user immediately gets a new window/tab
-    const starterScene: SceneGraph = {
-      filename: file.name,
-      units: 'm',
-      layers: [
-        { id: 'WALL_EXT', name: 'A-WALL-EXTR', colorLight: '#0F172A', colorDark: '#F1F5F9', visible: true, lineWeight: 2.0, lineType: 'solid' },
-        { id: 'DIMS', name: 'A-ANNO-DIMS', colorLight: '#BE123C', colorDark: '#FB7185', visible: true, lineWeight: 1.0, lineType: 'solid' },
-        { id: 'ANNO', name: 'G-ANNO-TEXT', colorLight: '#475569', colorDark: '#CBD5E1', visible: true, lineWeight: 1.0, lineType: 'solid' },
-      ],
-      entities: [
-        { id: `imp-border-${Date.now()}`, handle: '0x001', type: 'LWPOLYLINE', layerId: 'ANNO', closed: true, strokeWidth: 0.9, points: [{ x: -160, y: -100 }, { x: 160, y: -100 }, { x: 160, y: 100 }, { x: -160, y: 100 }] },
-        { id: `imp-note-${Date.now()}`, handle: '0x002', type: 'TEXT', layerId: 'ANNO', points: [{ x: -145, y: 0 }], text: `${file.name} — binary .DWG requires a server/WASM decoder. Export as .DXF for full vector import.`, fontSize: 4.5 },
-      ],
-    };
-    const newSheet: WorkspaceSheet = {
-      id: newSheetId,
-      code: shortCode,
-      title: file.name,
-      discipline: 'New DWG Tab',
-      scaleLabel: '1:100',
-      defaultView: { x: 0, y: 0, zoom: 2.2 },
-      scene: starterScene,
-      pins: [],
-    };
-    setSheets((prev) => [...prev, newSheet]);
-    setSheetId(newSheetId);
-    setScene(starterScene);
-    setActiveLayerId('WALL_EXT');
-    setPins([]);
-    setSelectedIds([]);
-    setView(newSheet.defaultView);
-    setPast([]);
-    setFuture([]);
-    setMode('edit');
+    // Decode binary .DWG completely client-side via WebAssembly
+    const loadingId = `dwg-load-${Date.now()}`;
     setReceipts((prev) => [
       {
-        id: String(Date.now()),
+        id: loadingId,
         prompt: `Open ${file.name}`,
-        summary: `Opened new sheet tab "${shortCode}" for "${file.name}" (0 bytes uploaded). Binary .DWG vector decoding requires a WASM/server converter; save as ASCII .DXF for full geometry import, or draw directly on this sheet.`,
-        pack: 'abstain',
-        source: 'local-io',
+        summary: `Decoding "${file.name}" locally via WebAssembly… (0 bytes uploaded)`,
+        pack: 'drafting',
+        source: 'local-dwg',
         tokens: 0,
         ok: true,
         timestamp: nowTime(),
       },
       ...prev.slice(0, 14),
     ]);
+
+    try {
+      const buf = await file.arrayBuffer();
+      const { scene: parsed, bounds, totalEntities, truncated } = await parseDwgToScene(buf, file.name);
+      const spanW = bounds ? Math.max(80, bounds.maxX - bounds.minX) : 320;
+      const spanH = bounds ? Math.max(80, bounds.maxY - bounds.minY) : 220;
+      const fitZoom = Math.min(8, Math.max(0.6, Math.min((viewportSize.width * 0.65) / spanW, (viewportSize.height * 0.72) / spanH)));
+      const newSheet: WorkspaceSheet = {
+        id: newSheetId,
+        code: shortCode,
+        title: file.name,
+        discipline: 'Imported DWG',
+        scaleLabel: 'FIT',
+        defaultView: { x: 0, y: 0, zoom: Number(fitZoom.toFixed(2)) },
+        scene: parsed,
+        pins: [],
+      };
+      setSheets((prev) => [...prev, newSheet]);
+      setSheetId(newSheetId);
+      setScene(parsed);
+      setActiveLayerId(parsed.layers[0]?.id ?? '0');
+      setPins([]);
+      setSelectedIds([]);
+      setView(newSheet.defaultView);
+      setPast([]);
+      setFuture([]);
+      setMode('edit');
+      const truncNote = truncated ? ` (showing first ${parsed.entities.length} of ${totalEntities} entities)` : '';
+      setReceipts((prev) => [
+        {
+          id: String(Date.now()),
+          prompt: `Open ${file.name}`,
+          summary: `Decoded "${file.name}" in new sheet tab "${shortCode}" — ${parsed.entities.length} entities across ${parsed.layers.length} layers${truncNote}. 0 bytes uploaded.`,
+          pack: 'drafting',
+          source: 'local-dwg',
+          tokens: 0,
+          ok: true,
+          timestamp: nowTime(),
+        },
+        ...prev.filter((r) => r.id !== loadingId).slice(0, 14),
+      ]);
+    } catch (err) {
+      setReceipts((prev) => [
+        {
+          id: String(Date.now()),
+          prompt: `Open ${file.name}`,
+          summary: `Could not decode "${file.name}": ${err instanceof Error ? err.message : 'unexpected WASM decoder error'}.`,
+          pack: 'abstain',
+          source: 'local-dwg',
+          tokens: 0,
+          ok: false,
+          timestamp: nowTime(),
+        },
+        ...prev.filter((r) => r.id !== loadingId).slice(0, 14),
+      ]);
+    }
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
