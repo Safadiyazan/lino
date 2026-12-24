@@ -31,6 +31,7 @@ import { AEC_SHEETS, type AecSheet } from './data/aecSheets.ts';
 import { executeCommandBatch } from './engine/cadEngine.ts';
 import { DSL_VERSION, type LinoCommandBatch } from './engine/dslSchema.ts';
 import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
+import { applyOrtho, findObjectSnap, getEntityGrips, type SnapResult } from './engine/snaps.ts';
 import { LinoAgentRuntime } from './services/aiClient.ts';
 import type { CadEntity, Layer, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
 
@@ -122,6 +123,9 @@ export default function App() {
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
   const [polyPoints, setPolyPoints] = useState<{ x: number; y: number }[]>([]);
   const [orthoMode, setOrthoMode] = useState(false);
+  const [osnapEnabled, setOsnapEnabled] = useState(true);
+  const [activeSnap, setActiveSnap] = useState<SnapResult | null>(null);
+  const [draggingGrip, setDraggingGrip] = useState<{ entityId: string; pointIndex: number } | null>(null);
 
   const [pendingPinCoords, setPendingPinCoords] = useState<{ x: number; y: number } | null>(null);
   const [draftPinText, setDraftPinText] = useState('');
@@ -383,7 +387,40 @@ export default function App() {
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX - rect.left - rect.width / 2;
     const cy = e.clientY - rect.top - rect.height / 2;
-    setCursorWorld({ x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom });
+    const rawWorld = { x: (cx - view.x) / view.zoom, y: (cy - view.y) / view.zoom };
+
+    // OSNAP detection (hold Alt to temporarily bypass snaps)
+    const tolerance = Math.max(4, 14 / view.zoom);
+    const snap =
+      mode === 'edit' && osnapEnabled && !e.altKey
+        ? findObjectSnap(rawWorld, scene, tolerance, draggingGrip?.entityId ?? null)
+        : null;
+    setActiveSnap(snap);
+    const snappedWorld = snap ? snap.point : rawWorld;
+    setCursorWorld(snappedWorld);
+
+    // Live vertex / grip dragging
+    if (draggingGrip) {
+      setScene((prev) => ({
+        ...prev,
+        entities: prev.entities.map((ent) => {
+          if (ent.id !== draggingGrip.entityId) return ent;
+          if (ent.type === 'CIRCLE' && draggingGrip.pointIndex === -1) {
+            return { ...ent, center: snappedWorld };
+          }
+          if (ent.type === 'CIRCLE' && draggingGrip.pointIndex === -2 && ent.center) {
+            const r = Math.max(0.5, Math.round(Math.hypot(snappedWorld.x - ent.center.x, snappedWorld.y - ent.center.y) * 100) / 100);
+            return { ...ent, radius: r };
+          }
+          if (ent.points && draggingGrip.pointIndex >= 0 && draggingGrip.pointIndex < ent.points.length) {
+            const nextPts = ent.points.map((p, i) => (i === draggingGrip.pointIndex ? snappedWorld : p));
+            return { ...ent, points: nextPts };
+          }
+          return ent;
+        }),
+      }));
+      return;
+    }
 
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
@@ -394,10 +431,11 @@ export default function App() {
 
   const handlePointerUp = () => {
     dragRef.current.active = false;
+    setDraggingGrip(null);
     setIsPanning(false);
   };
 
-  const handleCanvasClick = () => {
+  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (dragRef.current.moved) return;
     if (mode === 'redline') {
       setPendingPinCoords({ x: cursorWorld.x, y: cursorWorld.y });
@@ -407,14 +445,9 @@ export default function App() {
       return;
     }
     if (mode === 'edit' && editTool !== 'select') {
-      const rawPt = { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
+      const basePt = activeSnap ? activeSnap.point : { x: Math.round(cursorWorld.x * 10) / 10, y: Math.round(cursorWorld.y * 10) / 10 };
       const anchor = editTool === 'polyline' ? polyPoints[polyPoints.length - 1] ?? null : drawStart;
-      const pt =
-        orthoMode && anchor
-          ? Math.abs(rawPt.x - anchor.x) >= Math.abs(rawPt.y - anchor.y)
-            ? { x: rawPt.x, y: anchor.y }
-            : { x: anchor.x, y: rawPt.y }
-          : rawPt;
+      const pt = (orthoMode || e.shiftKey) && anchor ? applyOrtho(anchor, basePt) : basePt;
 
       const defaultLayer = scene.layers[0]?.id ?? 'ANNO';
       const appendEntities = (newEntities: CadEntity[]) => {
@@ -677,6 +710,52 @@ export default function App() {
               strokeDasharray="4 3"
               vectorEffect="non-scaling-stroke"
             />
+          )}
+          {/* Interactive Vertex / Center / Radius Grip Handles for Selected Entity */}
+          {mode === 'edit' && selectedEntity && getEntityGrips(selectedEntity).map((g) => (
+            <g
+              key={`${g.entityId}-${g.pointIndex}`}
+              style={{ cursor: 'crosshair' }}
+              onPointerDown={(ev) => {
+                ev.stopPropagation();
+                setPast((p) => [...p.slice(-19), { scene, pins }]);
+                setFuture([]);
+                setDraggingGrip({ entityId: g.entityId, pointIndex: g.pointIndex });
+              }}
+            >
+              <rect
+                x={g.point.x - 2.6}
+                y={g.point.y - 2.6}
+                width="5.2"
+                height="5.2"
+                fill="#1d4ed8"
+                stroke="#ffffff"
+                strokeWidth="0.9"
+              />
+              <title>{g.label} grip — drag to reshape (Alt bypasses snap)</title>
+            </g>
+          ))}
+          {/* Live OSNAP Marker (Endpoint / Midpoint / Center) */}
+          {mode === 'edit' && activeSnap && (
+            <g pointerEvents="none">
+              {activeSnap.kind === 'endpoint' && (
+                <rect x={activeSnap.point.x - 3.2} y={activeSnap.point.y - 3.2} width="6.4" height="6.4" fill="none" stroke="#16a34a" strokeWidth="1.4" />
+              )}
+              {activeSnap.kind === 'midpoint' && (
+                <polygon
+                  points={`${activeSnap.point.x},${activeSnap.point.y - 3.8} ${activeSnap.point.x - 3.4},${activeSnap.point.y + 3} ${activeSnap.point.x + 3.4},${activeSnap.point.y + 3}`}
+                  fill="none"
+                  stroke="#16a34a"
+                  strokeWidth="1.4"
+                />
+              )}
+              {activeSnap.kind === 'center' && (
+                <circle cx={activeSnap.point.x} cy={activeSnap.point.y} r="3.4" fill="none" stroke="#16a34a" strokeWidth="1.4" />
+              )}
+              <text x={activeSnap.point.x + 5} y={activeSnap.point.y - 4} fill="#15803d" fontSize="3.2" fontFamily="monospace" fontWeight="700">
+                {activeSnap.kind === 'endpoint' ? 'END' : activeSnap.kind === 'midpoint' ? 'MID' : 'CEN'}
+              </text>
+            </g>
           )}
         </g>
       </svg>
@@ -1056,11 +1135,18 @@ export default function App() {
             </button>
             <button
               className={`dock-btn ${orthoMode ? 'active' : ''}`}
-              title="Toggle Ortho lock (horizontal/vertical)"
+              title="Toggle Ortho lock (or hold Shift)"
               onClick={() => setOrthoMode((o) => !o)}
             >
               <Crosshair size={12} />
               Ortho
+            </button>
+            <button
+              className={`dock-btn ${osnapEnabled ? 'active' : ''}`}
+              title="Toggle Object Snaps: END/MID/CEN (hold Alt to bypass)"
+              onClick={() => setOsnapEnabled((s) => !s)}
+            >
+              OSNAP
             </button>
             {editTool === 'polyline' && polyPoints.length >= 2 && (
               <button
