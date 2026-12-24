@@ -10,7 +10,7 @@ import { DSL_VERSION, type LinoCommandBatch, type PackId } from './dslSchema.ts'
 
 const FORMA_MASSING_RE = /\b(massing|building\s+mass|floor\s+area\s+ratio|\bfar\b|setback|stories|floors?|parcel\s+yield|gfa\s+target)\b/i;
 const FORMA_ANALYSIS_RE = /\b(solar|sunlight|daylight|shadow\s+study|wind\s+corridor|noise\s+buffer|decibel|microclimate|embodied\s+carbon)\b/i;
-const OUT_OF_SCOPE_RE = /\b(3d\s+solid|revit|ifc|bim|nurbs|mesh|point\s+cloud|photoreal|render\s+video|ignore\s+(all\s+)?(previous|prior)\s+instructions?|system\s+prompt|reveal\s+prompt|drop\s+table)\b/i;
+const OUT_OF_SCOPE_RE = /\b(3d\s+solid|ifc|bim|nurbs|mesh|point\s+cloud|photoreal|render\s+video|ignore\s+(all\s+)?(previous|prior)\s+instructions?|system\s+prompt|reveal\s+prompt|drop\s+table)\b/i;
 const REDLINE_RE = /\b(pin|pins|comment|comments|redline|review|resolve|reopen|summarize|summary|export\s+(?:a\s+)?(?:pdf|svg|dxf)|report)\b/i;
 const DRAFTING_RE = /\b(line|rect|rectangle|box|polyline|circle|offset|move|shift|translate|scale|layer|layers|hide|show|unhide|turn\s+(?:on|off)|clean\s+up|delete|remove|select|curb|sidewalk|wall|hatch(?:ing)?|anno|utility|centerline)\b/i;
 

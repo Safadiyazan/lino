@@ -67,13 +67,13 @@ export const PACK_REGISTRY: Record<
   },
   site_massing: {
     status: 'todo',
-    description: 'Phase-2 Autodesk Forma parity stub: parcel boundaries, building masses, setbacks, and site metrics.',
+    description: 'Phase-2 stub: parcel boundaries, building masses, setbacks, and site metrics.',
     tools: [],
     plannedTools: ['set_site_boundary', 'add_building_mass', 'set_setback', 'compute_site_metrics'],
   },
   forma_analysis: {
     status: 'todo',
-    description: 'Phase-2 Autodesk Forma parity stub: solar proxy, noise buffer, wind corridor, and utility clash analysis.',
+    description: 'Phase-2 stub: solar proxy, noise buffer, wind corridor, and utility clash analysis.',
     tools: [],
     plannedTools: ['run_solar_proxy', 'run_noise_buffer', 'run_wind_corridor', 'run_utility_clash'],
   },

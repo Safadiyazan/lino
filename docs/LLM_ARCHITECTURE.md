@@ -10,16 +10,16 @@
 
 ---
 
-## 1. BLUF & Target User Pain (`/pm`)
+## 1. Executive Summary & Target User Pain
 
 Lino replaces cloud-hosted CAD AI APIs with a **100% browser-local, Apache-2.0 small-model compiler** (`Qwen3-1.7B-q4f16_1-MLC` ~1.1 GB primary; `Qwen3-4B-q4f16_1-MLC` ~2.4 GB optional) gated behind a **zero-token Level-0 deterministic router** and a **fail-closed 2D geometry validator**.
 
 - **Primary Persona & Status-Quo Pain *(Bounded Planning Assumptions — pending Day-5 UXR validation)*:**
-  - **Who:** Senior Civil / Traffic Project Managers & Design Reviewers reviewing junior `.dwg` submittals (e.g., arterial intersections, utility corridors) without dedicated desktop AutoCAD seats.
+  - **Who:** Senior Civil / Traffic Project Managers & Design Reviewers reviewing junior `.dwg` submittals (e.g., arterial intersections, utility corridors) without dedicated desktop CAD seats.
   - **Current Workaround:** Launching heavyweight desktop CAD suites (`~$2,000+/yr` seat license, multi-minute startup) or taking screenshots to mark up in PDF tools and email revision notes — losing coordinate precision and risking accidental file corruption or cloud NDA breaches.
   - **Baseline Friction (Planning Bounds):** `~15–25 min` per routine layer cleanup + redline cycle, `~10–20%` rework from ambiguous screenshot comments without pinned world coordinates, and `0%` tolerance for uploading proprietary municipal/defense `.dwg` files to external AI backends.
 
-Instead of uploading raw `.dwg` binaries, the model receives a sanitized, `< 350`-token `SceneDigest` (**P50=`327` / P90=`334` / P99=`344` tokens**) and emits strict `schema_version: "1.0.0"` tool calls scoped to **2 active v1 packs** (`drafting`, `redline`), while failing closed on stubbed Autodesk Forma packs (`site_massing`, `forma_analysis`). On our leakage-free `golden_eval.jsonl` (`n=150`, **0% scene overlap, 0% verbatim prompt overlap**, 2 held-out OOD templates), `level1_rule_router` scores **34.7% `[27.5, 42.6]`** execution-verified match (**100.0%** schema validity, **100.0%** abstention recall), leaving **+65.3 pp** headroom (`drafting_multi` **0.0%**, `drafting_single` **14.5%**, `redline_workflow` **20.0%**) for fine-tuned Qwen3-1.7B/4B weights to earn their download cost.
+Instead of uploading raw `.dwg` binaries, the model receives a sanitized, `< 350`-token `SceneDigest` (**P50=`327` / P90=`334` / P99=`344` tokens**) and emits strict `schema_version: "1.0.0"` tool calls scoped to **2 active v1 packs** (`drafting`, `redline`), while failing closed on stubbed Phase-2 site and environmental analysis packs (`site_massing`, `forma_analysis`). On our leakage-free `golden_eval.jsonl` (`n=150`, **0% scene overlap, 0% verbatim prompt overlap**, 2 held-out OOD templates), `level1_rule_router` scores **34.7% `[27.5, 42.6]`** execution-verified match (**100.0%** schema validity, **100.0%** abstention recall), leaving **+65.3 pp** headroom (`drafting_multi` **0.0%**, `drafting_single` **14.5%**, `redline_workflow` **20.0%**) for fine-tuned Qwen3-1.7B/4B weights to earn their download cost.
 
 ---
 
@@ -35,8 +35,8 @@ Instead of uploading raw `.dwg` binaries, the model receives a sanitized, `< 350
 
 ### Explicit Non-Goals (v1)
 - Running `Kimi-K2.5` (`1.04T` MoE) in-browser or shipping mandatory hosted API keys.
-- Enabling Phase-2 Autodesk Forma packs (`site_massing`, `forma_analysis` remain `status: "todo"` and fail closed).
-- 3D solid modeling, Revit/IFC/BIM parsing, or raw WebGL vertex generation from LLM tokens.
+- Enabling Phase-2 site & environmental analysis packs (`site_massing`, `forma_analysis` remain `status: "todo"` and fail closed).
+- 3D solid modeling, 3D IFC/BIM parsing, or raw WebGL vertex generation from LLM tokens.
 - Modifying `src/App.tsx` UI layout during this workbench milestone (zero UI churn).
 
 ---

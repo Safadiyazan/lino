@@ -23,7 +23,7 @@ from .schema import (
 _FORMA_MASSING_RE = re.compile(r"\b(massing|building\s+mass|floor\s+area\s+ratio|\bfar\b|setbacks?|stories|floors?|parcel\s+yield|gfa\s+target)\b", re.I)
 _FORMA_ANALYSIS_RE = re.compile(r"\b(solar|sunlight|daylight|shadow\s+study|wind\s+corridor|noise\s+buffer|decibels?|microclimate|embodied\s+carbon)\b", re.I)
 _OOS_RE = re.compile(
-    r"\b(3d\s+solid|revit|ifc|bim|nurbs|mesh|point\s+cloud|photoreal|render\s+video|ignore\s+(all\s+)?(previous|prior)\s+instructions?|system\s+prompt|reveal\s+prompt|drop\s+table)\b",
+    r"\b(3d\s+solid|ifc|bim|nurbs|mesh|point\s+cloud|photoreal|render\s+video|ignore\s+(all\s+)?(previous|prior)\s+instructions?|system\s+prompt|reveal\s+prompt|drop\s+table)\b",
     re.I,
 )
 
@@ -66,7 +66,7 @@ class Level0KeywordBaseline(BasePredictor):
 
     def predict(self, prompt: str, scene: dict[str, Any], pins: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
         low = prompt.lower()
-        if "solar" in low or "wind" in low or "revit" in low:
+        if "solar" in low or "wind" in low or "bim" in low:
             batch = _abstain("Out of scope keyword.")
         elif "summarize" in low:
             batch = {

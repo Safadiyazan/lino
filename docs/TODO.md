@@ -24,12 +24,12 @@ This repository hosts the **static UI concept mock** (`https://safadiyazan.githu
 - [ ] **ASCII DXF Export** ([`src/engine/exporter.ts`](../src/engine/exporter.ts))
   - Implement AC1015 / R2000 serializer preserving layers and coordinates (`.SVG` and commented `.PDF` report are already live).
 
-## Phase 2: Autodesk Forma Parity Packs & Optional Cloud Services
-- [ ] **Stubbed Forma Pack — `site_massing`** (`status: "todo"` in `schema/lino-dsl.v1.json`)
+## Phase 2: Site & Environmental Analysis Packs & Optional Cloud Services
+- [ ] **Stubbed Phase-2 Pack — `site_massing`** (`status: "todo"` in `schema/lino-dsl.v1.json`)
   - Implement `set_site_boundary`, `add_building_mass`, `set_setback`, `compute_site_metrics`.
-- [ ] **Stubbed Forma Pack — `forma_analysis`** (`status: "todo"` in `schema/lino-dsl.v1.json`)
+- [ ] **Stubbed Phase-2 Pack — `forma_analysis`** (`status: "todo"` in `schema/lino-dsl.v1.json`)
   - Implement `run_solar_proxy`, `run_noise_buffer`, `run_wind_corridor`, `run_utility_clash`.
 - [ ] **Cloudflare Worker Proxy (Optional Managed Tier)** ([`cloudflare/worker.ts`](../cloudflare/worker.ts))
   - Deploy stateless proxy with CORS allowlist and rate limiting only if offering hosted credits beyond local WebGPU.
 - [ ] **Auth & Billing**
-  - Optional Supabase Auth / Google SSO and Paddle or Lemon Squeezy integration.
+  - Optional OAuth / SSO authentication and subscription billing integration.

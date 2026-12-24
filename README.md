@@ -7,7 +7,7 @@ Live UI concept mock (GitHub Pages): **`https://safadiyazan.github.io/lino/`**
 
 ## Architecture Highlights
 - **Precision Minimalism UI** — Light (**Drafting Paper**) & Dark (**Studio Slate**) themes, **Redline / Edit / Agent** modes, clickable review pins, live `.SVG` & print-ready commented `.PDF` export.
-- **Canonical Small-LLM DSL (`schema/lino-dsl.v1.json`)** — Single source of truth for **2 active v1 packs** (`drafting`: 9 tools, `redline`: 5 tools), safe `abstain`, and **2 stubbed Phase-2 Autodesk Forma packs** (`site_massing`, `forma_analysis`).
+- **Canonical Small-LLM DSL (`schema/lino-dsl.v1.json`)** — Single source of truth for **2 active v1 packs** (`drafting`: 9 tools, `redline`: 5 tools), safe `abstain`, and **2 stubbed Phase-2 packs** (`site_massing`, `forma_analysis`).
 - **100% Local Browser AI Seam (`src/engine/`, `src/services/aiClient.ts`)** — Zero-token Level-0 router, sanitized `<SCENE_DATA>` digest (measured P99 = `344` tokens, ceiling `< 600`), fail-closed pre-flight validator, deterministic 2D CAD engine with miter-clamped offsets, and optional **WebLLM (`Qwen3-1.7B` / `Qwen3-4B`, Apache 2.0)** adapter with max-1 self-correction.
 - **Complete ML Workbench (`ml/`)** — Stdlib-only Python dataset generator (1,800 train / 250 val / 150 committed `golden_eval.jsonl` with 2 held-out OOD templates), execution-verified eval harness, optional `MoonshotAI/Kimi-K2.5` offline teacher paraphraser, Unsloth/TRL QLoRA configs, MLC WebLLM + GGUF export scripts, and 1-click Colab notebook.
 
