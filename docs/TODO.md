@@ -30,6 +30,12 @@ This repository hosts the **static UI concept mock** (`https://safadiyazan.githu
 - [ ] **Stubbed Phase-2 Pack — `forma_analysis`** (`status: "todo"` in `schema/lino-dsl.v1.json`)
   - Implement `run_solar_proxy`, `run_noise_buffer`, `run_wind_corridor`, `run_utility_clash`.
 - [ ] **Cloudflare Worker Proxy (Optional Managed Tier)** ([`cloudflare/worker.ts`](../cloudflare/worker.ts))
-  - Deploy stateless proxy with CORS allowlist and rate limiting only if offering hosted credits beyond local WebGPU.
+  - Stub implemented & tested in CI; deploy with secrets + R2 weights per [`docs/ADK_COLAB_AND_CLOUDFLARE.md`](ADK_COLAB_AND_CLOUDFLARE.md) when opting into hosted credits beyond local WebGPU.
 - [ ] **Auth & Billing**
   - Optional OAuth / SSO authentication and subscription billing integration.
+
+## Completed in `feat/lino-adk-kimi-qwen`
+- [x] Canonical trace contract ([`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json)), architecture plan ([`docs/ADK_PLAN.md`](ADK_PLAN.md)), and setup guide ([`docs/ADK_COLAB_AND_CLOUDFLARE.md`](ADK_COLAB_AND_CLOUDFLARE.md)).
+- [x] Web App ADK (`src/adk/{types,skills,guardrails,router,harness,index}.ts`) wired via `LinoAgentRuntime`'s `CompletionFn` seam without modifying `src/engine/*` or `src/services/aiClient.ts`.
+- [x] Extracted [`src/components/AgentRail.tsx`](../src/components/AgentRail.tsx) with zero-config `Auto (Local)` default, collapsed `ADK / Dev` drawer, inline HITL Approve/Cancel confirmation card, step trace toggle, and 1-click Undo.
+- [x] Python stdlib ADK (`ml/lino_adk/{config,skills,guardrails,router,agents,distill,eval_trajectories,colab_utils}.py`), turnkey studio notebook (`ml/notebooks/lino_adk_kimi_qwen_studio.ipynb`), deferred `cloudflare/` gateway stub, tests, and CI gates.

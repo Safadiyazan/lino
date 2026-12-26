@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lino ADK Trace Envelope v1",
+  "trace_version": "1.0.0",
+  "limits": {
+    "maxBufferEntries": 200,
+    "maxPromptChars": 240,
+    "maxSummaryChars": 240,
+    "retentionTtlDays": 90
+  },
+  "phases": [
+    "perceive",
+    "guardrail",
+    "triage",
+    "plan",
+    "validate",
+    "act",
+    "observe"
+  ],
+  "providers": [
+    "level0-deterministic",
+    "qwen3-1.7b-webgpu",
+    "qwen3-4b-webgpu",
+    "qwen3-local-ollama",
+    "kimi-k2.5-cloudflare"
+  ],
+  "specialists": [
+    "drafting-specialist",
+    "redline-reviewer",
+    "abstain-guard"
+  ],
+  "requiredFields": [
+    "trace_version",
+    "id",
+    "timestamp",
+    "specialist",
+    "provider",
+    "pack",
+    "prompt_redacted",
+    "summary",
+    "prompt_tokens",
+    "latency_ms",
+    "attempts",
+    "guardrail_blocked",
+    "requires_confirmation",
+    "rolled_back",
+    "ok",
+    "steps",
+    "retention_ttl_days"
+  ]
+}

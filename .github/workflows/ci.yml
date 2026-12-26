@@ -33,23 +33,28 @@ jobs:
       - name: TypeScript typecheck & production build
         run: |
           npm run typecheck
+          npx tsc --noEmit -p cloudflare/tsconfig.json
           npm run build
 
-      - name: Run TypeScript engine, schema parity & runtime security tests
-        run: node --test tests/cadEngine.test.ts
+      - name: Run TypeScript engine, ADK, Worker & schema parity tests
+        run: node --test tests/cadEngine.test.ts tests/adk.test.ts
 
       - name: UI accessibility attribute smoke check
         run: |
           grep -q 'aria-label=' src/App.tsx
           grep -q 'aria-pressed=' src/App.tsx
           grep -q 'role="tablist"' src/App.tsx
+          grep -q 'aria-live="polite"' src/components/AgentRail.tsx
 
-      - name: Run Python ML workbench unit tests (stdlib only)
+      - name: Run Python ML & ADK unit tests (stdlib only)
         run: PYTHONPATH=ml python3 -m unittest discover -s ml/tests -p 'test_*.py' -v
 
-      - name: Enforce golden eval abstention gate & dry-run training/export scripts
+      - name: Enforce golden eval abstention gate & dry-run training/export/ADK scripts
         run: |
           PYTHONPATH=ml python3 -m lino_ml.eval_harness --eval-file ml/data/golden_eval.jsonl --baselines level0,level1 --report-out /tmp/ci_eval_report.md --min-abstention-recall 0.95
+          PYTHONPATH=ml python3 -m lino_adk.eval_trajectories --eval-file ml/data/golden_eval.jsonl --provider level1-deterministic --report-out /tmp/ci_adk_eval.md --min-abstention-recall 0.95
           PYTHONPATH=ml python3 -m lino_ml.dataset_gen --seed 42 --train-size 30 --val-size 15 --eval-size 15 --output-dir /tmp/lino_ci_data --golden-output /tmp/lino_ci_eval.jsonl
+          PYTHONPATH=ml python3 -m lino_adk.distill --input /tmp/lino_ci_data/train.jsonl --eval-file /tmp/lino_ci_eval.jsonl --output /tmp/lino_ci_distill.jsonl --dry-run
+          PYTHONPATH=ml python3 -m lino_adk.colab_utils --dry-run
           PYTHONPATH=ml python3 ml/training/train_qlora.py --config ml/training/configs/qwen3_1_7b_qlora.yaml --train-file /tmp/lino_ci_data/train.jsonl --val-file /tmp/lino_ci_data/val.jsonl --dry-run
           PYTHONPATH=ml python3 ml/training/export_webllm_and_gguf.py --model-dir /tmp/mock_ckpt --base-model Qwen/Qwen3-1.7B --dry-run
