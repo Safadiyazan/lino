@@ -1,9 +1,9 @@
 PYTHON ?= python3
 export PYTHONPATH := .
 
-.PHONY: all test data eval dry-run
+.PHONY: all test data eval dry-run adk-eval adk-dry-run
 
-all: data eval test dry-run
+all: data eval test dry-run adk-eval adk-dry-run
 
 data:
 	$(PYTHON) -m lino_ml.dataset_gen \
@@ -19,6 +19,13 @@ eval:
 		--eval-file data/golden_eval.jsonl \
 		--baselines level0,level1 \
 		--report-out reports/baseline_eval_report.md
+
+adk-eval:
+	$(PYTHON) -m lino_adk.eval_trajectories \
+		--eval-file data/golden_eval.jsonl \
+		--provider level1-deterministic \
+		--report-out reports/adk_baseline_report.md \
+		--min-abstention-recall 0.95
 
 test:
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
@@ -38,3 +45,6 @@ dry-run:
 		--output data/generated/train_teacher.jsonl \
 		--limit 5 \
 		--dry-run
+
+adk-dry-run:
+	$(PYTHON) -m lino_adk.colab_utils --dry-run

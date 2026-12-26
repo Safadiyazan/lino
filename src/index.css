@@ -867,3 +867,109 @@ body,
   border: 1px solid rgba(15, 23, 42, 0.25);
   flex-shrink: 0;
 }
+
+/* ADK Dev Drawer, Confirmation Card & Trace Pills */
+.adk-drawer {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.adk-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.adk-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.adk-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.adk-breakers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.adk-breaker-pill {
+  font-size: 9px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+}
+
+.adk-breaker-pill.open {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+.confirm-card {
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.trace-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.trace-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+}
+
+.trace-pill.blocked {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.4);
+}
+
+.trace-pill.warn {
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.4);
+}
+
+.undo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-canvas);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.undo-chip:hover {
+  border-color: var(--interactive-primary);
+  color: var(--interactive-primary);
+}

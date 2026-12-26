@@ -1,0 +1,19 @@
+# Copy to cloudflare/wrangler.toml when ready to deploy.
+# Never commit wrangler.toml with real account IDs or secrets.
+
+name = "lino-adk-gateway"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://safadiyazan.github.io"
+KIMI_API_BASE = "https://api.moonshot.ai/v1"
+
+# Uncomment after running: npx wrangler r2 bucket create lino-model-weights
+# [[r2_buckets]]
+# binding = "R2_WEIGHTS_BUCKET"
+# bucket_name = "lino-model-weights"
+
+# Set secrets via CLI (never put secrets in this file):
+#   npx wrangler secret put KIMI_API_KEY
+#   npx wrangler secret put LINO_GATEWAY_TOKEN

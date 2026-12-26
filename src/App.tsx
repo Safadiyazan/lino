@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
-  CheckCircle2,
   Circle,
   Crosshair,
   Download,
@@ -38,7 +37,8 @@ import { parseDwgToScene } from './engine/dwgParser.ts';
 import { parseDxfToScene } from './engine/dxfParser.ts';
 import { exportScene, type ExportFormat, type ProjectMeta } from './engine/exporter.ts';
 import { applyOrtho, findObjectSnap, getEntityGrips, type SnapResult } from './engine/snaps.ts';
-import { LinoAgentRuntime } from './services/aiClient.ts';
+import { LinoAdkHarness, type AdkCircuitState, type AdkProfileId } from './adk/index.ts';
+import { AgentRail, type AgentReceiptItem, type PendingConfirmation } from './components/AgentRail.tsx';
 import type { CadEntity, Layer, Point2D, ReviewPin, SceneGraph, WorkspaceMode } from './types/cad.ts';
 
 type WorkspaceSheet = Omit<AecSheet, 'id'> & { id: string };
@@ -54,21 +54,7 @@ interface Snapshot {
   pins: ReviewPin[];
 }
 
-interface AgentReceipt {
-  id: string;
-  prompt: string;
-  summary: string;
-  pack: string;
-  source: string;
-  tokens: number;
-  ok: boolean;
-  timestamp: string;
-}
-
-const agentRuntime = new LinoAgentRuntime({
-  backend: 'deterministic-l0',
-  modelId: 'Qwen3-1.7B-q4f16_1-MLC',
-});
+type AgentReceipt = AgentReceiptItem;
 
 const QUICK_GOALS = [
   { title: 'Offset curb 2.0m outward', desc: 'Creates SIDEWALK via cadEngine', prompt: 'offset CURB 2m outward onto SIDEWALK' },
@@ -199,6 +185,20 @@ export default function App() {
   const [draftPinText, setDraftPinText] = useState('');
   const [prompt, setPrompt] = useState('');
   const [receipts, setReceipts] = useState<AgentReceipt[]>([]);
+  const [adkProfile, setAdkProfile] = useState<AdkProfileId>('level0-deterministic');
+  const [ollamaUrl, setOllamaUrl] = useState('http://localhost:11434/v1');
+  const [gatewayUrl, setGatewayUrl] = useState('');
+  const [gatewayToken, setGatewayToken] = useState('');
+  const [externalConsent, setExternalConsent] = useState(false);
+  const [adkBusy, setAdkBusy] = useState(false);
+  const [adkStatus, setAdkStatus] = useState('Local-only · 0 bytes uploaded');
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
+  const [circuitStates, setCircuitStates] = useState<AdkCircuitState[]>([]);
+  const [traceCount, setTraceCount] = useState(0);
+  const harnessRef = useRef<LinoAdkHarness | null>(null);
+  if (!harnessRef.current) {
+    harnessRef.current = new LinoAdkHarness({ profile: 'level0-deterministic' });
+  }
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -319,18 +319,145 @@ export default function App() {
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    const h = harnessRef.current;
+    if (!h) return;
+    h.updateConfig({
+      profile: adkProfile,
+      ollamaUrl,
+      gatewayUrl: gatewayUrl || undefined,
+      gatewayToken: gatewayToken || undefined,
+      externalConsent,
+    });
+    setCircuitStates(h.getRouterStates());
+  }, [adkProfile, ollamaUrl, gatewayUrl, gatewayToken, externalConsent]);
+
   const handleAgentSubmit = useCallback(
     async (raw: string) => {
       const text = raw.trim();
-      if (!text) return;
-      setDrawerOpen(true);
+      const h = harnessRef.current;
+      if (!text || !h || adkBusy) return;
       setAgentOpen(true);
-      const plan = await agentRuntime.plan(text, scene, pins, selectedId ? [selectedId] : []);
-      runBatch(plan.batch, plan.source, text, plan.promptTokensEstimate);
-      setPrompt('');
+      setAdkBusy(true);
+      setAdkStatus('Planning locally…');
+      try {
+        const res = await h.run(text, scene, pins, selectedIds);
+        setCircuitStates(h.getRouterStates());
+        setTraceCount(h.getTraces().length);
+
+        if (res.requiresConfirmation && res.pendingBatch) {
+          setPendingConfirmation({
+            id: res.trajectory.id,
+            prompt: text,
+            summary: res.summary,
+            batch: res.pendingBatch,
+          });
+          setAdkStatus('Approval required before applying');
+          return;
+        }
+
+        if (res.applied) {
+          pushSnapshot(scene, pins);
+          setScene(res.scene);
+          setPins(res.pins);
+        }
+
+        setReceipts((prev) => [
+          {
+            id: res.trajectory.id,
+            prompt: res.trajectory.prompt_redacted || text,
+            summary: res.summary,
+            pack: res.trajectory.pack,
+            source: res.trajectory.provider,
+            tokens: res.trajectory.prompt_tokens,
+            ok: res.ok,
+            timestamp: nowTime(),
+            canUndo: res.applied,
+            steps: res.trajectory.steps,
+            latencyMs: res.trajectory.latency_ms,
+          },
+          ...prev.slice(0, 14),
+        ]);
+        setAdkStatus(res.ok ? 'Done · 0 bytes uploaded' : 'Abstained safely');
+      } finally {
+        setAdkBusy(false);
+        setPrompt('');
+      }
     },
-    [scene, pins, selectedId, runBatch],
+    [scene, pins, selectedIds, adkBusy, pushSnapshot],
   );
+
+  const handleApprovePending = useCallback(() => {
+    const h = harnessRef.current;
+    if (!pendingConfirmation || !h) return;
+    const exec = h.commitConfirmed(pendingConfirmation.batch, scene, pins);
+    if (exec.ok) {
+      pushSnapshot(scene, pins);
+      setScene(exec.scene);
+      setPins(exec.pins);
+    }
+    if (exec.exportJob) {
+      exportScene(exec.scene, exec.exportJob.format, exec.exportJob.includePins ? exec.pins : [], projectMeta).then(setExportMessage);
+    }
+    setReceipts((prev) => [
+      {
+        id: `${pendingConfirmation.id}-approved`,
+        prompt: pendingConfirmation.prompt,
+        summary: exec.summary,
+        pack: pendingConfirmation.batch.pack,
+        source: 'confirmed',
+        tokens: 0,
+        ok: exec.ok,
+        timestamp: nowTime(),
+        canUndo: exec.ok,
+      },
+      ...prev.slice(0, 14),
+    ]);
+    setPendingConfirmation(null);
+    setAdkStatus(exec.ok ? 'Approved and applied' : 'Execution rolled back');
+  }, [pendingConfirmation, scene, pins, pushSnapshot, projectMeta]);
+
+  const handleCancelPending = useCallback(() => {
+    if (!pendingConfirmation) return;
+    setReceipts((prev) => [
+      {
+        id: `${pendingConfirmation.id}-cancelled`,
+        prompt: pendingConfirmation.prompt,
+        summary: 'Cancelled by user — zero scene mutation.',
+        pack: 'abstain',
+        source: 'hitl-cancel',
+        tokens: 0,
+        ok: false,
+        timestamp: nowTime(),
+      },
+      ...prev.slice(0, 14),
+    ]);
+    setPendingConfirmation(null);
+    setAdkStatus('Action cancelled');
+  }, [pendingConfirmation]);
+
+  const handleExportTraces = useCallback(() => {
+    const h = harnessRef.current;
+    if (!h) return;
+    const jsonl = h.exportTracesJsonl();
+    if (!jsonl) return;
+    const blob = new Blob([`${jsonl}\n`], { type: 'application/x-ndjson' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `lino-adk-traces-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setAdkStatus(`Exported ${h.getTraces().length} redacted trace(s)`);
+  }, []);
+
+  const handleClearTraces = useCallback(() => {
+    const h = harnessRef.current;
+    if (!h) return;
+    h.clearTraces();
+    setTraceCount(0);
+    setAdkStatus('Traces cleared');
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1730,92 +1857,35 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Right-Side IDE-Style Agent Chat Panel */}
-      {agentOpen ? (
-        <aside className="agent-rail float-surface" aria-label="Lino Agent Chat">
-          <div className="agent-rail-header">
-            <span className="agent-rail-title">
-              <Bot size={14} color="var(--interactive-primary)" />
-              Lino Agent
-              <span className="agent-model-pill mono">Qwen3-1.7B · L0</span>
-            </span>
-            <button className="icon-btn" title="Close Agent panel" aria-label="Close Agent panel" onClick={() => setAgentOpen(false)}>
-              <X size={13} />
-            </button>
-          </div>
-          <div className="agent-thread">
-            {receipts.length === 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div className="chat-bubble-agent">
-                  <div style={{ fontWeight: 600 }}>Ready to draft or review.</div>
-                  <div style={{ color: 'var(--text-secondary)', fontSize: 11 }}>
-                    Ask me to toggle layers, offset geometry, summarize pins, or export an official PDF sheet. Runs locally in your browser.
-                  </div>
-                </div>
-                <span className="section-label" style={{ marginTop: 4 }}>Starter Prompts</span>
-                {QUICK_GOALS.map((g) => (
-                  <button key={g.title} className="goal-card" onClick={() => handleAgentSubmit(g.prompt)}>
-                    <div className="goal-title">{g.title}</div>
-                    <div className="goal-desc">{g.desc}</div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              [...receipts].reverse().map((r) => (
-                <div key={r.id} className="chat-msg">
-                  <div className="chat-bubble-user">{r.prompt}</div>
-                  <div className="chat-bubble-agent">
-                    <div>{r.summary}</div>
-                    <div className="chat-meta">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: r.ok ? 'var(--signal-ok)' : 'var(--signal-warn)' }}>
-                        <CheckCircle2 size={10} />
-                        {r.pack} · {r.source}
-                      </span>
-                      <span className="mono">{r.tokens} tok</span>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-          <form
-            className="agent-composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleAgentSubmit(prompt);
-              setPrompt('');
-            }}
-          >
-            <div className="agent-composer-row">
-              <input
-                type="text"
-                className="agent-composer-input"
-                placeholder="Ask Lino Agent to edit or review..."
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                aria-label="Prompt Lino Agent"
-              />
-              <button type="submit" className="icon-btn" title="Send" aria-label="Send prompt" disabled={!prompt.trim()}>
-                <Send size={13} color={prompt.trim() ? 'var(--interactive-primary)' : 'var(--text-muted)'} />
-              </button>
-            </div>
-            <div className="agent-composer-hint">
-              <span>Deterministic · 0 bytes uploaded</span>
-              <span className="mono">Enter ↵</span>
-            </div>
-          </form>
-        </aside>
-      ) : (
-        <button
-          className="btn-secondary float-surface"
-          style={{ position: 'fixed', top: 56, right: 10, zIndex: 25 }}
-          onClick={() => setAgentOpen(true)}
-          aria-label="Open Agent panel"
-        >
-          <Bot size={13} color="var(--interactive-primary)" />
-          Agent
-        </button>
-      )}
+      <AgentRail
+        open={agentOpen}
+        onToggle={setAgentOpen}
+        prompt={prompt}
+        onPromptChange={setPrompt}
+        onSubmitPrompt={handleAgentSubmit}
+        receipts={receipts}
+        quickGoals={QUICK_GOALS}
+        isBusy={adkBusy}
+        statusMessage={adkStatus}
+        pendingConfirmation={pendingConfirmation}
+        onApprovePending={handleApprovePending}
+        onCancelPending={handleCancelPending}
+        onUndoReceipt={undo}
+        profile={adkProfile}
+        onProfileChange={setAdkProfile}
+        ollamaUrl={ollamaUrl}
+        onOllamaUrlChange={setOllamaUrl}
+        gatewayUrl={gatewayUrl}
+        onGatewayUrlChange={setGatewayUrl}
+        gatewayToken={gatewayToken}
+        onGatewayTokenChange={setGatewayToken}
+        externalConsent={externalConsent}
+        onExternalConsentChange={setExternalConsent}
+        circuitStates={circuitStates}
+        traceCount={traceCount}
+        onExportTraces={handleExportTraces}
+        onClearTraces={handleClearTraces}
+      />
 
       {/* Right-Click Element Context Menu */}
       {contextMenu && (() => {

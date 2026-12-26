@@ -1,0 +1,131 @@
+# Lino ADK Foundation Plan — Kimi & Qwen Architecture
+
+| Attribute | Value |
+| :--- | :--- |
+| **Status** | Approved Pre-Dev Blueprint (`/xfn` 7-Hat Audit Completed) |
+| **Contracts** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`1.0.0`), [`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json) (`1.0.0`) |
+| **Primary Models** | `Qwen/Qwen3-1.7B` (browser WebGPU primary), `Qwen/Qwen3-4B` (WebGPU high-accuracy), `MoonshotAI/Kimi-K2.5` (offline distiller & optional deferred gateway) |
+| **Reference Pattern** | Production agent patterns from `atlas-agents` (`Perceive -> Plan -> Act -> Observe`, skill registries, handoffs, circuit-breaker routing, 4-layer guardrails, rollback harness, distillation, trajectory evaluation) |
+
+---
+
+## 1. Executive Summary & 1-Page Decision Block (`/pm`)
+
+Lino needs a clean, composable **Agent Development Kit (ADK)** across both the browser app (`src/adk/`) and the Python ML workbench (`ml/lino_adk/`) so Kimi and Qwen models plug into the exact same deterministic CAD engine without duplicating geometry logic, leaking raw `.dwg` binaries, or cluttering the drafter UI.
+
+- **Target Persona & Baseline Pain:** Civil/architectural drafters and reviewers executing multi-step layer, offset, dimension, and redline workflows locally with zero raw drawing upload.
+  - **Measured Baseline (`ml/data/golden_eval.jsonl`, `n=150`, 0% scene/prompt overlap):** `level1_rule_router` achieves **`34.7% [27.5, 42.6]`** execution-verified match (`0.0%` on `drafting_multi`, `14.5%` on `drafting_single`, `20.0%` on `redline_workflow`), leaving **+65.3 pp** headroom for distilled Qwen3 weights.
+- **Falsifiable Target & Kill Gate:**
+  - **Success:** Distilled `Qwen3-1.7B` QLoRA reaches **`>= 80.0%`** execution-verified match (`>= 65.0%` per active slice), **`>= 95.0%`** schema validity, **`>= 95.0%`** abstention recall, **`< 5.0%`** destructive revert rate, and **`0.0%`** invalid mutations while staying **`< 600`** prompt tokens.
+  - **Kill / Pivot Gate:** If distilled `Qwen3-1.7B` remains **`< 65.0%`** execution match after one Kimi-K2.5 paraphrased distillation + hyperparameter pass, promote `Qwen3-4B` as primary WebGPU target (or restrict v1 auto-execution to `redline` + `level1_rule_router`).
+- **Explicit Non-Goals (This Milestone):**
+  - No live Cloudflare account provisioning or billing setup yet (ship stateless, tested stubs under `cloudflare/` ready for later deployment).
+  - No modification to `src/engine/*`, `src/services/aiClient.ts`, `tests/cadEngine.test.ts`, or `ml/tests/test_workbench.py`.
+  - No running `Kimi-K2.5` (`1.04T` total / `32B` active MoE) inside browser memory.
+  - No exposing raw 5-backend controls, endpoint URLs, or `.jsonl` exports in the default drafter rail view.
+
+---
+
+## 2. `/xfn` Cross-Functional Review Matrix & Decider Resolutions
+
+Before writing implementation code, seven hats reviewed the proposal and drove concrete architectural upgrades:
+
+| Hat | Key Pre-Dev Finding | Decider Resolution Implemented |
+| :--- | :--- | :--- |
+| **`/pm`** | Plan risked over-indexing on plumbing without tying to baseline gap, kill gate, or non-goals. | Locked baseline (`34.7% -> >=80%`), `<65%` pivot gate, `<5%` revert guardrail, and explicit non-goals in Section 1. |
+| **`/uxd`** | Exposing 5 runtimes, raw gateway URLs, step pills, and `.jsonl` export by default harms drafter simplicity; `requiresConfirmation` was unwired. | Default Agent rail to zero-config `Auto (Local)`; tuck runtime switcher, endpoint/token inputs, consent checkbox, trace toggle, and `.jsonl` export inside a collapsed `ADK / Dev` drawer. Wire inline Approve/Cancel HITL card and 1-click turn Undo. |
+| **`/tl`** | Dual-language modules risk contract drift without a frozen trace schema and cost/latency physics. | Added canonical `schema/lino-trace.v1.json` asserted in both TS and Python tests; documented 1x/10x latency, VRAM, token, and CDN egress table in Section 4. |
+| **`/swe`** | Wrapping `LinoAgentRuntime.plan()` externally hides transport errors behind `fallback-abstain`, breaking circuit breakers; dual WebLLM models risk VRAM OOM; unbounded traces risk leaks. | Inject `AdkModelRouter` via `LinoAgentRuntime`'s existing `CompletionFn` seam so `aiClient.ts` stays untouched and breakers see raw faults. Add single-active WebLLM `unload()`, `25s` total failover deadline, `redactSecrets()` ring buffer (200 entries), and extract `src/components/AgentRail.tsx`. |
+| **`/sci`** | Distillation and eval must enforce disjoint splits, symmetric denominator, and trajectory metrics. | `ml/lino_adk/distill.py` runs `assert_disjoint_from_eval()` (0% scene & normalized prompt overlap); `eval_trajectories.py` reports symmetric `verified_exec_success / total_eligible_prompts`, Wilson 95% CIs, guardrail P/R/F1, repair/rollback rates, and latency quantiles. |
+| **`/sec`** | CORS is not auth; arbitrary endpoints risk SSRF; traces/distillation need redaction & TTL; R2 weights need integrity checks. | `cloudflare/worker.ts` enforces fail-closed Bearer auth (`401`/`503`), `8 KB` cap (`413`), raw `.dwg`/`.dxf` blocking (`400`), quota/rate-limit hook (`429`/`503`), and `X-Content-SHA256` R2 metadata. Router pins `localhost:11434` and requires explicit user consent before external HTTPS egress. |
+| **`/qa`** | Deferred Worker stub and cross-language trace schema must be exercised in hermetic CI with hostile boundaries. | Added `cloudflare/tsconfig.json` check, `tests/adk.test.ts` (including Worker handler + hostile boundary tests), `ml/tests/test_adk.py`, trajectory eval gate, and `--dry-run` checks in `.github/workflows/ci.yml`. |
+
+---
+
+## 3. Atlas-Agents Pattern Mapping (`src/adk/` <-> `ml/lino_adk/`)
+
+| Pattern | Browser TypeScript (`src/adk/`) | Python Stdlib (`ml/lino_adk/`) | Core Reuse |
+| :--- | :--- | :--- | :--- |
+| **Trace Envelope** | `types.ts` | `config.py` | `schema/lino-trace.v1.json` |
+| **Declarative Skill Registry** | `skills.ts` (`AdkSkillRegistry`) | `skills.py` (`SkillRegistry`) | `schema/lino-dsl.v1.json` (zero prompt bloat) |
+| **4-Layer Guardrails** | `guardrails.ts` | `guardrails.py` | Regex L1 + scope L2 + validator L3 + HITL L4 |
+| **Circuit-Breaker Model Router** | `router.ts` (`AdkModelRouter`) | `router.py` (`AdkModelRouter`) | Raw transport fault isolation + cooldowns |
+| **Specialist Triage & Harness** | `harness.ts` (`LinoAdkHarness`) | `agents.py` (`LinoAdkRunner`) | `Perceive -> Plan -> Act -> Observe`, rollback |
+| **Experience Distillation** | JSONL trace export | `distill.py` | Kimi-K2.5 teacher -> Qwen3 student verifier |
+| **Trajectory Evaluation** | `tests/adk.test.ts` | `eval_trajectories.py` | Wilson CIs, abstention F1, repair/rollback |
+| **Turnkey GPU Studio** | — | `colab_utils.py` + notebook | Thin tested cells importing Python utilities |
+| **Optional Edge Gateway** | `cloudflare/worker.ts` | `cloudflare-gateway` provider | Stateless auth proxy + R2 immutable weights |
+
+---
+
+## 4. Architecture ADR: One-Way vs. Two-Way Doors & Resource Physics
+
+```mermaid
+flowchart LR
+    UI["AgentRail\n(Auto Local / ADK Drawer)"] --> Har["LinoAdkHarness\n(Perceive -> Observe)"]
+    Har --> G12["L1/L2 Guardrails\n(Injection, PII, Pack Scope)"]
+    G12 -->|"Blocked"| Tr["Redacted Trace Buffer\n(schema/lino-trace.v1.json, cap 200)"]
+    G12 --> Tri["Specialist Triage\n(drafting / redline / abstain)"]
+    Tri --> RT["LinoAgentRuntime\n(src/services/aiClient.ts unchanged)"]
+    RT -->|"CompletionFn seam"| Rtr["AdkModelRouter\n(Circuit Breaker, 25s cap, single WebLLM)"]
+    Rtr --> Q1["Qwen3-1.7B WebGPU"]
+    Rtr --> Q2["Qwen3-4B WebGPU"]
+    Rtr --> OL["Local Ollama"]
+    Rtr --> CF["Kimi-K2.5 Cloudflare Proxy\n(consent + Bearer token)"]
+    RT --> Val["L3 Validator + L4 HITL Gate"]
+    Val -->|"requiresConfirmation"| HITL["Inline Approve / Cancel Card"]
+    HITL --> Eng["cadEngine + Atomic Rollback"]
+    Val -->|"Safe non-destructive"| Eng
+    Eng --> Tr
+```
+
+- **One-Way Doors:** `schema/lino-dsl.v1.json`, `schema/lino-trace.v1.json`, and `cloudflare/worker.ts` wire contract (`POST /v1/chat/completions`, `GET /weights/:file`).
+- **Two-Way Doors:** Primary student checkpoint (`Qwen3-1.7B` vs `Qwen3-4B`), offline teacher (`Kimi-K2.5` vs local Ollama), and proxy rate-limiter storage backend (KV / Durable Objects).
+
+### Resource, Latency & Egress Physics
+
+| Tier | VRAM / Memory | Prompt Budget | Typical Latency | Cost / 1k Calls | Cold Fetch |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `level0-deterministic` | 0 MB | 0 tok | ~0.1–2.2 ms | `$0.00` | 0 MB |
+| `qwen3-1.7b-webgpu` | ~1.45 GB VRAM | `< 600` tok (P99=344) | ~2.0–4.3 s | `$0.00` | ~1.1 GB (R2 cached) |
+| `qwen3-4b-webgpu` | ~2.95 GB VRAM | `< 600` tok | ~4.5–6.5 s | `$0.00` | ~2.4 GB (R2 cached) |
+| `qwen3-local-ollama` | 5–16 GB host RAM/VRAM | `< 600` tok | ~0.8–2.0 s | `$0.00` | Local install |
+| `kimi-k2.5-cloudflare` | 0 MB client | `< 600` tok (`<= 8 KB`) | ~1.0–3.0 s | Est. `$0.20–$0.60` | 0 MB |
+
+---
+
+## 5. Five-State UX Matrix & Agency Design (`/uxd`)
+
+| State | Behavior in `AgentRail` | Accessibility / Safety |
+| :--- | :--- | :--- |
+| **1. Default `Auto (Local)`** | Calm header (`Lino Agent` + `Auto (Local)` badge), starter prompts, composer. `ADK / Dev` drawer collapsed by default. | `aria-label` on controls, `Enter` submit, `disabled` while busy. |
+| **2. Model Loading / Busy** | Status line announces `"Planning…"` or WebGPU load progress via `aria-live="polite"`; composer disabled to enforce single-flight runs. | Keyboard focus stays predictable; never stacks duplicate requests. |
+| **3. Offline / No-WebGPU / Open Breaker** | Router fails over cleanly to remaining healthy provider or safe `abstain`; never shows raw stack traces or secret tokens. | Exact failure code logged only inside redacted diagnostics. |
+| **4. Pending Confirmation (L4 HITL)** | Destructive (`delete_entities`, `delete_pins`), export (`prepare_export`), or low-confidence (`< 0.65`) plans pause with an inline **Approve / Cancel** card showing command summary. | Zero scene mutation until user clicks **Approve**. |
+| **5. Applied + 1-Click Undo** | Applied turns show concise summary, optional step trace pills (when enabled in `ADK / Dev`), and a 1-click **Undo** chip restoring prior snapshot. | Immediate agency without memorizing shortcuts. |
+
+---
+
+## 6. Scientific Method & Trajectory Evaluation (`/sci`)
+
+- **Symmetric Primary Metric:** `verified_exec_success / total_eligible_prompts`, counting abstentions, timeouts, blocked injections, and rollbacks identically across variants.
+- **Disjoint Splits:** `ml/lino_adk/distill.py` aborts if any training row shares a `scene_id` or normalized prompt with `ml/data/golden_eval.jsonl`.
+- **Measured Metrics in `eval_trajectories.py`:** Schema validity % (Wilson 95% CI), execution match % (seen vs. OOD), guardrail block P/R/F1, repair attempt rate, rollback rate, latency P50/P95/P99 ms, and root-cause failure buckets.
+
+---
+
+## 7. Security & Privacy Threat Model (`/sec` — STRIDE)
+
+- **Prompt Injection & Bidi Spoofing (Tampering):** Layer 1 regex + bidi/control character scanner blocks adversarial overrides before any model call; `SceneDigest` isolates drawing strings as untrusted data.
+- **Secret / PII Exposure (Info Disclosure):** `redactSecrets()` runs on both error strings and trace exports; API keys never ship in client bundles or git.
+- **SSRF & Unconsented Egress:** `validateAdkEndpoint()` allows `http://localhost:11434` / `http://127.0.0.1:11434` locally and requires explicit `externalConsent: true` for HTTPS gateways (`https://api.moonshot.ai`, `https://*.workers.dev`).
+- **Gateway Abuse (DoS / Spoofing):** `cloudflare/worker.ts` enforces CORS origin allowlist (`403`), constant-time Bearer auth (`401`/`503`), `<= 8 KB` payload cap (`413`), raw `.dwg`/`.dxf` rejection (`400`), and fail-closed quota/rate limits (`429`/`503`).
+- **Retention & Erasure:** Trace ring buffer caps at `200` entries with `clearTraces()` + `purgeWorkspaceData()`, and distilled corpora stamp `retention_ttl_days: 90`.
+
+---
+
+## 8. Milestones & CI Verification Gates (`/qa`)
+
+1. **M1 (This Milestone):** Canonical `schema/lino-trace.v1.json`, `docs/ADK_*.md`, `src/adk/*`, `src/components/AgentRail.tsx`, `ml/lino_adk/*`, `ml/notebooks/lino_adk_kimi_qwen_studio.ipynb`, deferred `cloudflare/*`, tests, and CI green on `main`.
+2. **M2 (Hosted GPU Notebook Run):** User runs `lino_adk_kimi_qwen_studio.ipynb` with optional `KIMI_API_KEY` secret to produce distilled `Qwen3-1.7B`/`4B` weights + SHA-256 manifest; verifies `>= 80%` exec match and `< 5%` revert rate.
+3. **M3 (Deferred Cloudflare Deployment):** Deploy `cloudflare/worker.ts`, upload verified WebLLM weights to R2, bind secrets (`KIMI_API_KEY`, `LINO_GATEWAY_TOKEN`), and enable opt-in gateway URL in the `ADK / Dev` drawer.

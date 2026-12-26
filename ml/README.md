@@ -31,4 +31,9 @@ make dry-run   # Validate train_qlora.py, export_webllm_and_gguf.py, and teacher
 
 ## Active vs. Stubbed Packs
 - **Active v1:** `drafting` (9 tools), `redline` (5 tools), `abstain`
-- **Stubbed Phase-2 Forma Parity TODOs:** `site_massing`, `forma_analysis` (validated to fail closed unless emitted as `pack: "abstain"`)
+- **Stubbed Phase-2 Analysis TODOs:** `site_massing`, `forma_analysis` (validated to fail closed unless emitted as `pack: "abstain"`)
+
+## ADK Package (`lino_adk/`) & Studio Notebook
+- `lino_adk/` (Python 3.12 stdlib only) wraps `lino_ml/` with `config`, `skills`, `guardrails`, `router`, `agents`, `distill` (Kimi-K2.5 teacher -> Qwen3 student with 0% eval overlap), `eval_trajectories`, and `colab_utils`.
+- Turnkey notebook: `notebooks/lino_adk_kimi_qwen_studio.ipynb` (see `../docs/ADK_PLAN.md` and `../docs/ADK_COLAB_AND_CLOUDFLARE.md`).
+- Run `make adk-eval` or `make adk-dry-run` inside `ml/`.
