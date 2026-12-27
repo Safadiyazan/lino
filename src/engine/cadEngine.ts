@@ -611,9 +611,76 @@ export function executeCommandBatch(
     }
   }
 
+  const MAX_CREATED_ENTITIES_PER_BATCH = 250;
+  if (createdIds.length > MAX_CREATED_ENTITIES_PER_BATCH) {
+    return {
+      ok: false,
+      scene,
+      pins,
+      issues: [
+        {
+          code: 'BATCH_AMPLIFICATION_LIMIT',
+          commandIndex: null,
+          message: `Batch attempted to create ${createdIds.length} entities (cap: ${MAX_CREATED_ENTITIES_PER_BATCH}). Rolled back.`,
+          repairHint: 'Narrow the offset selector or split into smaller batches.',
+        },
+      ],
+      createdIds: [],
+      deletedIds: [],
+      selectedIds: [],
+      summary: `Rolled back batch: exceeded ${MAX_CREATED_ENTITIES_PER_BATCH} created entities cap.`,
+    };
+  }
+
+  const candidateScene: SceneGraph = { ...scene, layers: nextLayers, entities: nextEntities };
+  const postCheck = validateSceneGraph(candidateScene);
+  if (!postCheck.valid) {
+    return {
+      ok: false,
+      scene,
+      pins,
+      issues: postCheck.warnings.slice(0, 3).map((w) => ({
+        code: 'POST_EXEC_INVARIANT_FAILED',
+        commandIndex: null,
+        message: w,
+        repairHint: 'Ensure non-degenerate geometry and unique entity IDs.',
+      })),
+      createdIds: [],
+      deletedIds: [],
+      selectedIds: [],
+      summary: `Rolled back batch: post-execution invariant failed (${postCheck.warnings[0]}).`,
+    };
+  }
+
+  const MAX_COORD = 1_000_000;
+  for (const ent of candidateScene.entities) {
+    const outOfBounds =
+      (ent.points?.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || Math.abs(p.x) > MAX_COORD || Math.abs(p.y) > MAX_COORD) ?? false) ||
+      (ent.center ? !Number.isFinite(ent.center.x) || !Number.isFinite(ent.center.y) || Math.abs(ent.center.x) > MAX_COORD || Math.abs(ent.center.y) > MAX_COORD : false);
+    if (outOfBounds) {
+      return {
+        ok: false,
+        scene,
+        pins,
+        issues: [
+          {
+            code: 'POST_EXEC_COORD_BOUNDS',
+            commandIndex: null,
+            message: `Entity "${ent.id}" exceeded ±${MAX_COORD} coordinate bounds after execution. Rolled back.`,
+            repairHint: 'Reduce translation/scale magnitude to keep geometry within bounds.',
+          },
+        ],
+        createdIds: [],
+        deletedIds: [],
+        selectedIds: [],
+        summary: `Rolled back batch: entity "${ent.id}" exceeded ±${MAX_COORD} bounds.`,
+      };
+    }
+  }
+
   return {
     ok: true,
-    scene: { ...scene, layers: nextLayers, entities: nextEntities },
+    scene: candidateScene,
     pins: nextPins,
     issues: [],
     createdIds,
