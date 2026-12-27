@@ -45,12 +45,26 @@ def detect_runtime() -> dict[str, Any]:
     }
 
 
-def _run_cmd(cmd: list[str], *, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run_cmd(cmd: list[str], *, env_extra: dict[str, str] | None = None) -> None:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(ML_DIR)
+    env["PYTHONUNBUFFERED"] = "1"
     if env_extra:
         env.update(env_extra)
-    return subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, text=True, check=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(REPO_ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    ret = proc.wait()
+    if ret != 0:
+        raise subprocess.CalledProcessError(ret, cmd)
 
 
 def prepare_datasets(
