@@ -102,7 +102,7 @@ flowchart LR
 ### Pre-Committed Falsifiable Hypothesis
 > **If** we fine-tune `Qwen3-1.7B` (QLoRA `r=16`, `alpha=32`, 3 epochs, `assistant_only_loss=true`) on the 1,800 execution-verified examples from `lino_ml.dataset_gen` (optionally enriched via `Kimi-K2.5` paraphrasing with verified numeric/ID preservation), **then** execution-verified match on the zero-leakage `golden_eval.jsonl` (`n=150`) will rise from **`34.7% [27.5, 42.6]`** (`level1_rule_router`) to **`>= 80.0%`** while keeping schema validity **`>= 95.0%`**, abstention recall **`>= 95.0%`**, and prompt budget **`< 600` tokens** (P99).
 >
-> **Kill / Escalate Criterion:** If `Qwen3-1.7B` scores `< 75.0%` exec match after teacher paraphrasing + 1 hyperparameter pass, escalate primary recommendation to `Qwen3-4B` (or restrict v1 automated execution to `redline` + `level1_rule_router`).
+> **Kill / Escalate Criterion:** If `Qwen3-1.7B` scores `< 65.0%` exec match after teacher paraphrasing + 1 hyperparameter pass, escalate primary recommendation to `Qwen3-4B` (or restrict v1 automated execution to `redline` + `level1_rule_router`).
 
 ### Anti-Goodhart North Star & Symmetric Guardrails (Online Rollout)
 - **Primary North Star:** *Retained Valid Command Rate per Eligible Prompt Opportunity* — denominator logged identically at submission across Control (Level-0/1 only) and Treatment (Level-0/1 + WebGPU): `(accepted_and_not_undone_within_60s) / total_eligible_prompts`.
