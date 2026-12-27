@@ -139,7 +139,6 @@ def main() -> None:
         "gradient_accumulation_steps": int(tr["gradient_accumulation_steps"]),
         "learning_rate": float(tr["learning_rate"]),
         "lr_scheduler_type": str(tr["lr_scheduler_type"]),
-        "warmup_ratio": float(tr["warmup_ratio"]),
         "weight_decay": float(tr["weight_decay"]),
         "logging_steps": int(tr["logging_steps"]),
         "eval_strategy": str(tr["eval_strategy"]),
@@ -150,6 +149,13 @@ def main() -> None:
         "fp16": use_fp16,
         "report_to": "none",
     }
+    warmup_ratio = float(tr.get("warmup_ratio", 0.0))
+    if "warmup_ratio" in sft_cfg_params:
+        sft_kwargs["warmup_ratio"] = warmup_ratio
+    elif "warmup_steps" in sft_cfg_params and warmup_ratio > 0:
+        eff_batch = max(1, int(tr["per_device_train_batch_size"]) * int(tr["gradient_accumulation_steps"]))
+        total_steps = max(1, (len(train_ds) // eff_batch) * int(tr["epochs"]))
+        sft_kwargs["warmup_steps"] = max(1, int(round(total_steps * warmup_ratio)))
     if "max_seq_length" in sft_cfg_params:
         sft_kwargs["max_seq_length"] = int(cfg["max_seq_len"])
     elif "max_length" in sft_cfg_params:
