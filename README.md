@@ -21,9 +21,12 @@ Live web app: **`https://safadiyazan.github.io/lino/`**
 
 ## Architecture Highlights & Docs
 
+- [`docs/PROPOSAL.md`](docs/PROPOSAL.md) — **Executive & System Architecture Proposal** (one-liner, `X-Y-Z` positioning, system diagram, measured Run 1 `76.0%` results, goals/non-goals, trade-offs, release gates).
+- [`docs/README.md`](docs/README.md) — Full documentation index across `docs/`, `schema/`, `src/`, `ml/`, `cloudflare/`, and `tests/`.
 - [`docs/LINO_DSL_SPEC.md`](docs/LINO_DSL_SPEC.md) — **Formal Agentic Drawing Language Design Doc** (`Lino-IR v1.0.0` frozen wire contract, `Lino-S` lossless S-expression RFC, hardening backlog, resource/renderer physics, Phase-2 ablation protocol, security DFD, and 3-tier stakeholder UX).
-- [`docs/ADK_PLAN.md`](docs/ADK_PLAN.md) — Browser + Python stdlib ADK architecture (`Perceive -> Plan -> Act -> Observe`, circuit-breaker routing, 4-layer guardrails, atomic rollback, `schema/lino-trace.v1.json`).
-- [`docs/ADK_COLAB_AND_CLOUDFLARE.md`](docs/ADK_COLAB_AND_CLOUDFLARE.md) — Hosted GPU notebook workflow (`ml/notebooks/lino_adk_kimi_qwen_studio.ipynb`) and deferred stateless edge gateway stub (`cloudflare/`).
+- [`docs/ADK_PLAN.md`](docs/ADK_PLAN.md) — Browser + Python stdlib ADK architecture (`Perceive -> Plan -> Act -> Observe`, circuit-breaker routing, 4-layer guardrails, atomic rollback, `schema/lino-trace.v1.json`, `Qwen3`-only ADR).
+- [`ml/reports/qwen3_1_7b_colab_run1.md`](ml/reports/qwen3_1_7b_colab_run1.md) — **Run 1 Training & Benchmark Report** (`76.0% [68.6, 82.1]` exec match vs. `34.7%` baseline, `100.0%` schema validity, `1,767 ms` T4 P95, `1,056.11 MB` GGUF).
+- [`docs/ADK_COLAB_AND_CLOUDFLARE.md`](docs/ADK_COLAB_AND_CLOUDFLARE.md) — Hosted GPU notebook workflow and deferred stateless edge gateway stub (`cloudflare/`).
 - [`docs/LLM_ARCHITECTURE.md`](docs/LLM_ARCHITECTURE.md) — Small-LLM modeling workbench, zero-leakage baselines (`level0_keyword`: **24.7%**, `level1_rule_router`: **34.7%**, prompt P99 = `344 < 600` tokens), and QLoRA/WebLLM export design.
 - [`docs/TODO.md`](docs/TODO.md) — Phase 1/2 roadmap and `v1.0.1` / `v1.1` language hardening checklist.
 
