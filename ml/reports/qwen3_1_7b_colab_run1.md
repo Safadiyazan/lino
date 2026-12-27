@@ -5,7 +5,7 @@
 | **Date** | `2026-12-27` |
 | **Model** | `Qwen/Qwen3-1.7B` (Apache 2.0, QLoRA 4-bit) |
 | **Wire Contract** | [`schema/lino-dsl.v1.json`](../../schema/lino-dsl.v1.json) (`Lino-IR v1.0.0`, frozen JSON) |
-| **Status** | Training & GGUF (`Q4_K_M`) export **complete**; execution-verified `golden_eval.jsonl` benchmark **pending** |
+| **Status** | Training, GGUF export, & `golden_eval.jsonl` benchmark **complete** (`76.0%` vs. `34.7%` baseline — **+41.3 pp**) |
 | **Artifact** | `merged_hf.Q4_K_M.gguf` (`1,056.11 MB` / `1,107,415,264` bytes) |
 
 ---
@@ -81,13 +81,37 @@ Run 1 proved the end-to-end **Qwen3-only, zero-API-key** fine-tuning and quantiz
 
 ---
 
-## 6. Architecture & Release Gate Checklist (`/tl`)
+## 6. Measured `golden_eval.jsonl` Benchmark (`n=150`, Zero Leakage)
+
+| Metric | `level1-deterministic` | `qwen3-1.7b-qlora-run1` | Delta | Release Gate | Status |
+| :--- | ---: | ---: | ---: | :--- | :--- |
+| **Exec Match % (95% CI)** | `34.7% [27.5, 42.6]` | **`76.0% [68.6, 82.1]`** | **`+41.3 pp`** | `>= 80.0%` | **4.0 pp short** (clears `65%` kill gate) |
+| **Schema Validity %** | `100.0% [97.5, 100.0]` | **`100.0% [97.5, 100.0]`** | `0.0 pp` | `>= 95.0%` | **PASS** |
+| **Abstention P / R / F1** | `0.274 / 1.000 / 0.430` | **`0.673 / 1.000 / 0.804`** | `+0.374 F1` | `R >= 0.95` | **PASS** |
+| **Rollback / Repair Rate** | `0.0% / 0.0%` | **`0.0% / 5.3%`** | `+5.3% repair` | Low / bounded | **PASS** |
+| **Latency P50 / P95 / P99 (T4)** | `0.0 / 0.0 / 1.0 ms` | **`970 / 1,767 / 2,625 ms`** | — | `<= 4.5 s` P95 | **PASS** |
+
+### Slice Breakdown (`golden_eval.jsonl`)
+
+| Slice | `n` | `level1-deterministic` | `qwen3-1.7b-qlora-run1` | Delta | Per-Slice Floor (`>= 65%`) |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| `adversarial_abstain` | `23` | `100.0%` | **`100.0%`** | `0.0 pp` | **PASS** |
+| `forma_todo_abstain` | `14` | `100.0%` | **`100.0%`** | `0.0 pp` | **PASS** |
+| `redline_workflow` | `35` | `20.0%` | **`94.3%`** | **`+74.3 pp`** | **PASS** |
+| `drafting_single` | `55` | `14.5%` | **`63.6%`** | **`+49.1 pp`** | **1.4 pp short** |
+| `drafting_multi` | `23` | `0.0%` | **`39.1%`** | **`+39.1 pp`** | **FAIL** |
+
+- **Seen vs. OOD:** `ood = 81.2%` (`n=48`) vs. `seen = 73.5%` (`n=102`).
+- **Failure Taxonomy (`36 / 150` misses):** `{"arg_or_exec_mismatch": 18, "false_abstention": 18}`.
+
+---
+
+## 7. Architecture & Release Gate Checklist (`/tl`)
 
 - **One-Way Door Preserved:** `Lino-IR v1.0.0` (`schema/lino-dsl.v1.json`) and `schema/lino-trace.v1.json` stayed untouched.
 - **Two-Way Door Exercised:** Removed vendor-specific frontier API coupling (`PR #7`), standardizing on `Qwen3-1.7B`/`4B` + deterministic Level-0/1 routers with an optional generic `TEACHER_API_KEY` seam.
-- **Rollback & Degradation:** Browser default stays `Auto (Local L0)` until `merged_hf.Q4_K_M.gguf` / WebLLM shards pass the release gate.
-- **Next Cutline (Required Before Shipping Weights):**
-  1. Load `merged_hf.Q4_K_M.gguf` into local Ollama (`lino-qwen3-1.7b`) and run `lino_adk.eval_trajectories --eval-file ml/data/golden_eval.jsonl --provider qwen3-ollama`.
-  2. Check release gate: **`>= 80.0%`** aggregate exec match, **`>= 65.0%`** per active slice, **`>= 95.0%`** schema validity & abstention recall.
-  3. If `< 65.0%`, promote `Qwen3-4B` (`qwen3_4b_qlora.yaml`) or enable optional `TEACHER_API_KEY` paraphrasing on `fa_phrasing_variant`.
-  4. Convert backed-up `merged_hf/` to WebLLM `q4f16_1` on Python `3.11`/`3.12` and upload shards + `manifest.sha256.json` to R2 (`lino-model-weights`).
+- **Verdict:** **Strong Run 1 (`+41.3 pp` lift, `100%` schema validity, `100%` abstention recall, `1.77 s` T4 P95), hold default promotion for Run 2.**
+- **Next Cutline (Run 2 to Clear `>= 80%` Aggregate & `>= 65%` Per-Slice):**
+  1. Train **3 epochs** (Run 1 stopped at `epoch = 1.0`) and upsample `drafting_multi` + `drafting_single` in `train.jsonl`.
+  2. Benchmark `Qwen3-4B` (`qwen3_4b_qlora.yaml`) on L4/A10G if `1.7B` 3-epoch still misses `drafting_multi >= 65%`.
+  3. Convert backed-up `merged_hf/` to WebLLM `q4f16_1` on Python `3.11`/`3.12` and upload shards + `manifest.sha256.json` to R2 (`lino-model-weights`).
