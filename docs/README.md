@@ -8,6 +8,10 @@ Recommended reading order for reviewers, technical leads, and investors:
 | :--- | :--- | :--- |
 | **[`PROPOSAL.md`](PROPOSAL.md)** | Executive / `/pm` | Summary, `X-Y-Z` positioning, system topology, Two-Tier Footprint, Run 1 `76.0%` results, goals/non-goals, trade-offs. |
 | **[`PRFAQ.md`](PRFAQ.md)** | `/pm` + `/pmm` | Working-backwards press release and 10 sharp customer + internal stakeholder FAQs. |
+| **[`MARKET_AND_SEGMENTS.md`](MARKET_AND_SEGMENTS.md)** | `/pm` + `/uxr` | Bottom-up market thesis, 4 user segments/personas, workarounds, and UXR validation plan. |
+| **[`COMPETITORS_AND_POSITIONING.md`](COMPETITORS_AND_POSITIONING.md)** | `/pmm` + `/pm` | Category-level competitive matrix, positioning wedge, and defensible moat. |
+| **[`BRAND_AND_GTM.md`](BRAND_AND_GTM.md)** | `/pmm` + `/partner` | Brand identity, 3-phase GTM rollout, pricing hypotheses, and distribution channels. |
+| **[`PRD_AND_FEASIBILITY.md`](PRD_AND_FEASIBILITY.md)** | `/pm` + `/tl` | P0/P1/P2 requirements, acceptance criteria, and technical feasibility/judgement scorecard. |
 | **[`SYSTEM_DESIGN.md`](SYSTEM_DESIGN.md)** | `/tl` + `/swe` | 1-page architecture, one-way vs. two-way doors, alternatives with crossover thresholds, resource physics, failure containment. |
 | **[`SECURITY_AND_PRIVACY.md`](SECURITY_AND_PRIVACY.md)** | `/sec` | 4-zone trust boundaries, STRIDE threat matrix, zero raw CAD egress, retention/erasure, license hygiene. |
 | **[`EVALUATION_AND_SCIENCE.md`](EVALUATION_AND_SCIENCE.md)** | `/sci` | Zero-leakage splits, baseline-to-Run-1 ladder, failure taxonomy, calibration, Run 2 & `Lino-S` Gate 0 protocol. |
