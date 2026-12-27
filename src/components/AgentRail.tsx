@@ -79,7 +79,7 @@ const PROFILE_LABELS: Record<AdkProfileId, string> = {
   'qwen3-1.7b-webgpu': 'Qwen3-1.7B',
   'qwen3-4b-webgpu': 'Qwen3-4B',
   'qwen3-local-ollama': 'Ollama',
-  'kimi-k2.5-cloudflare': 'Kimi Gateway',
+  'edge-gateway-openai': 'Edge Gateway',
 };
 
 export function AgentRail({
@@ -167,7 +167,7 @@ export function AgentRail({
               <option value="qwen3-1.7b-webgpu">Qwen3-1.7B (WebGPU)</option>
               <option value="qwen3-4b-webgpu">Qwen3-4B (WebGPU)</option>
               <option value="qwen3-local-ollama">Qwen3 Local (Ollama)</option>
-              <option value="kimi-k2.5-cloudflare">Kimi-K2.5 (Cloudflare Proxy)</option>
+              <option value="edge-gateway-openai">Optional Edge Gateway (Deferred)</option>
             </select>
           </label>
 
@@ -185,7 +185,7 @@ export function AgentRail({
             </label>
           )}
 
-          {profile === 'kimi-k2.5-cloudflare' && (
+          {profile === 'edge-gateway-openai' && (
             <>
               <label className="adk-field">
                 <span className="adk-label">Cloudflare Gateway URL (deferred)</span>

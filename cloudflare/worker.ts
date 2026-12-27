@@ -6,7 +6,7 @@
  * - Constant-time Bearer token authentication (`503` if secret unset, `401` if invalid).
  * - Payload byte cap `<= 8192` (`413`) and raw `.dwg`/`.dxf` header blocking (`400`).
  * - Rate-limit / daily spend quota hook (`429` exceeded, `503` on limiter fault).
- * - Upstream API key strictly read from Worker secret (`env.KIMI_API_KEY`).
+ * - Upstream API key strictly read from Worker secret (`env.UPSTREAM_API_KEY`).
  * - R2 model shards served with immutable caching and `X-Content-SHA256` digest header.
  */
 
@@ -23,8 +23,9 @@ export interface R2BucketLike {
 export interface CloudflareEnv {
   ALLOWED_ORIGINS?: string;
   LINO_GATEWAY_TOKEN?: string;
-  KIMI_API_KEY?: string;
-  KIMI_API_BASE?: string;
+  UPSTREAM_API_KEY?: string;
+  UPSTREAM_API_BASE?: string;
+  UPSTREAM_MODEL?: string;
   R2_WEIGHTS_BUCKET?: R2BucketLike;
 }
 
@@ -120,7 +121,7 @@ export async function handleGatewayRequest(
     return new Response(obj.body, { status: 200, headers });
   }
 
-  // POST /v1/chat/completions — authenticated Kimi-K2.5 proxy
+  // POST /v1/chat/completions — authenticated OpenAI-compatible proxy
   if (request.method === 'POST' && url.pathname === '/v1/chat/completions') {
     if (!env.LINO_GATEWAY_TOKEN) {
       return jsonResponse({ error: 'GATEWAY_TOKEN_UNCONFIGURED' }, 503, corsHeaders);
@@ -164,21 +165,22 @@ export async function handleGatewayRequest(
       }
     }
 
-    if (!env.KIMI_API_KEY) {
+    if (!env.UPSTREAM_API_KEY) {
       return jsonResponse({ error: 'UPSTREAM_KEY_UNCONFIGURED' }, 503, corsHeaders);
     }
 
-    const upstreamBase = (env.KIMI_API_BASE ?? 'https://api.moonshot.ai/v1').replace(/\/$/, '');
+    const upstreamBase = (env.UPSTREAM_API_BASE ?? 'https://api.openai.com/v1').replace(/\/$/, '');
+    const upstreamModel = env.UPSTREAM_MODEL ?? 'qwen3-4b';
     const upstreamFetch = deps.fetchFn ?? fetch;
     const maxTokens = Math.min(MAX_OUTPUT_TOKENS, Math.max(32, Math.floor(parsed.max_tokens ?? 256)));
     const upstreamRes = await upstreamFetch(`${upstreamBase}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Bearer ${env.KIMI_API_KEY}`,
+        authorization: `Bearer ${env.UPSTREAM_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'kimi-k2.5',
+        model: upstreamModel,
         temperature: 0,
         max_tokens: maxTokens,
         messages: parsed.messages,

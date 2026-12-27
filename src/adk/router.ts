@@ -8,13 +8,13 @@ import type {
 } from './types.ts';
 
 const PINNED_LOCAL_OLLAMA_PORTS = new Set(['11434', '']);
-const PINNED_EXTERNAL_HOSTS = new Set(['api.moonshot.ai', 'api.openai.com']);
+const PINNED_EXTERNAL_HOSTS = new Set(['api.openai.com']);
 
 export const DEFAULT_MODEL_IDS: Record<Exclude<AdkProviderId, 'level0-deterministic'>, string> = {
   'qwen3-1.7b-webgpu': 'Qwen3-1.7B-q4f16_1-MLC',
   'qwen3-4b-webgpu': 'Qwen3-4B-q4f16_1-MLC',
   'qwen3-local-ollama': 'lino-qwen3-1.7b',
-  'kimi-k2.5-cloudflare': 'kimi-k2.5',
+  'edge-gateway-openai': 'qwen3-4b',
 };
 
 interface WebLlmLike {
@@ -29,7 +29,7 @@ interface WebLlmLike {
 /**
  * Enforce SSRF & consent boundaries on router endpoints.
  * - Localhost Ollama is pinned to port 11434 (prevents arbitrary local-port probing).
- * - External HTTPS origins (Kimi API or *.workers.dev gateway) require explicit user consent.
+ * - External HTTPS origins (allowlisted OpenAI-compatible API or *.workers.dev gateway) require explicit user consent.
  */
 export function validateAdkEndpoint(rawUrl: string, allowExternalConsent: boolean): string {
   const parsed = new URL(rawUrl);

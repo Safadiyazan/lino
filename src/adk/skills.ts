@@ -40,7 +40,7 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
 /**
  * Declarative SkillRegistry over PACK_REGISTRY.
  * Keeps metadata strictly outside the <600-token runtime prompt budget while
- * providing OpenAI/Kimi/Qwen-compatible function descriptors for portability.
+ * providing OpenAI/Qwen-compatible function descriptors for portability.
  */
 export class AdkSkillRegistry {
   private readonly skills = new Map<PackId, AdkSkill>();

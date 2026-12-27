@@ -1,4 +1,4 @@
-"""Lino ADK (Python stdlib core) — Kimi & Qwen agentic CAD workbench."""
+"""Lino ADK (Python stdlib core) — Qwen3-first local-only agentic CAD workbench."""
 
 from .agents import DraftingSpecialist, LinoAdkRunner, RedlineReviewer, TriageAgent
 from .config import MODEL_REGISTRY, TRACE_LIMITS, TRACE_SCHEMA, TRACE_SCHEMA_VERSION, load_api_key, validate_endpoint

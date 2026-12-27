@@ -20,12 +20,12 @@ ADK_SPECIALISTS: tuple[str, ...] = tuple(TRACE_SCHEMA["specialists"])
 TRACE_REQUIRED_FIELDS: tuple[str, ...] = tuple(TRACE_SCHEMA["requiredFields"])
 
 MODEL_REGISTRY: dict[str, dict[str, Any]] = {
-    "kimi-k2.5": {
-        "repo": "MoonshotAI/Kimi-K2.5",
-        "role": "teacher_or_gateway",
-        "endpoint": "https://api.moonshot.ai/v1",
-        "model_id": "kimi-k2.5",
-        "license": "Modified-MIT",
+    "teacher-openai-compat": {
+        "repo": "optional-openai-compat",
+        "role": "optional_offline_paraphraser",
+        "endpoint": "https://api.openai.com/v1",
+        "model_id": "qwen3-8b",
+        "license": "configurable",
         "browser_local": False,
     },
     "qwen3-1.7b": {
@@ -56,7 +56,7 @@ MODEL_REGISTRY: dict[str, dict[str, Any]] = {
     },
 }
 
-PINNED_EXTERNAL_HOSTS = {"api.moonshot.ai", "api.openai.com"}
+PINNED_EXTERNAL_HOSTS = {"api.openai.com"}
 PINNED_LOCAL_PORTS = {11434, None}
 
 
@@ -83,9 +83,7 @@ def validate_endpoint(url: str, allow_cloudflare_workers: bool = False) -> str:
     return url.strip().rstrip("/")
 
 
-def load_api_key(env_name: str = "KIMI_API_KEY") -> str | None:
-    """Read an API key from environment without logging or printing its value."""
+def load_api_key(env_name: str = "TEACHER_API_KEY") -> str | None:
+    """Read an optional API key from environment without logging or printing its value."""
     value = os.environ.get(env_name, "").strip()
-    if not value and env_name == "KIMI_API_KEY":
-        value = os.environ.get("TEACHER_API_KEY", "").strip()
     return value or None
