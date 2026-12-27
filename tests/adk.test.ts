@@ -98,11 +98,11 @@ describe('AdkModelRouter & Circuit Breaker', () => {
   it('enforces pinned local Ollama port and explicit external consent', () => {
     assert.equal(validateAdkEndpoint('http://localhost:11434/v1', false), 'http://localhost:11434/v1');
     assert.throws(() => validateAdkEndpoint('http://localhost:9200/v1', false), /not pinned/);
-    assert.throws(() => validateAdkEndpoint('https://api.moonshot.ai/v1', false), /consent/);
-    assert.equal(validateAdkEndpoint('https://api.moonshot.ai/v1', true), 'https://api.moonshot.ai/v1');
+    assert.throws(() => validateAdkEndpoint('https://api.openai.com/v1', false), /consent/);
+    assert.equal(validateAdkEndpoint('https://api.openai.com/v1', true), 'https://api.openai.com/v1');
     assert.equal(validateAdkEndpoint('https://lino-gw.demo.workers.dev', true), 'https://lino-gw.demo.workers.dev');
     assert.throws(() => validateAdkEndpoint('https://evil.example.com/v1', true), /allowlist/);
-    assert.throws(() => validateAdkEndpoint('http://api.moonshot.ai/v1', true), /HTTPS/);
+    assert.throws(() => validateAdkEndpoint('http://api.openai.com/v1', true), /HTTPS/);
   });
 
   it('trips breaker after repeated transport errors, recovers after cooldown, and fails over cleanly', async () => {
@@ -206,7 +206,7 @@ describe('Deferred Cloudflare Worker Gateway Stub', () => {
   const baseEnv = {
     ALLOWED_ORIGINS: 'https://safadiyazan.github.io',
     LINO_GATEWAY_TOKEN: 'test-token-123456',
-    KIMI_API_KEY: 'kimi-server-secret',
+    UPSTREAM_API_KEY: 'upstream-server-secret',
   };
 
   it('enforces CORS 403, auth 401/503, 8KB cap 413, raw CAD 400, quota 429, and happy proxy/R2 200', async () => {

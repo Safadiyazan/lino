@@ -1,11 +1,16 @@
-# Lino ADK Foundation Plan — Kimi & Qwen Architecture
+# Lino ADK Foundation Plan — Qwen3-First Local Architecture
 
 | Attribute | Value |
 | :--- | :--- |
-| **Status** | Approved Pre-Dev Blueprint (`/xfn` 7-Hat Audit Completed) |
+| **Status** | Approved Pre-Dev Blueprint (`/xfn` 7-Hat Audit Completed; `/tl` ADR: Qwen3-Only Standardization) |
 | **Contracts** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`1.0.0`), [`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json) (`1.0.0`), [`docs/LINO_DSL_SPEC.md`](LINO_DSL_SPEC.md) |
-| **Primary Models** | `Qwen/Qwen3-1.7B` (browser WebGPU primary), `Qwen/Qwen3-4B` (WebGPU high-accuracy), `MoonshotAI/Kimi-K2.5` (offline distiller & optional deferred gateway) |
-| **Reference Pattern** | Production agent patterns from `atlas-agents` (`Perceive -> Plan -> Act -> Observe`, skill registries, handoffs, circuit-breaker routing, 4-layer guardrails, rollback harness, distillation, trajectory evaluation) |
+| **Primary Models** | `Qwen/Qwen3-1.7B` (browser WebGPU primary), `Qwen/Qwen3-4B` (WebGPU high-accuracy), `Qwen/Qwen3-8B` (local Ollama), plus optional model-agnostic OpenAI-compatible gateway (`edge-gateway-openai`) |
+| **Reference Patterns** | Agent harness patterns from `atlas-agents` (`Perceive -> Plan -> Act -> Observe`, skill registries, handoffs, circuit-breaker routing, 4-layer guardrails, rollback harness, trajectory evaluation) + sparse specialist activation & strict tool-call JSON discipline (inspired by sparse MoE frontier agent design, zero vendor coupling) |
+
+> **ADR (`/tl`) — Removing Vendor-Specific Large-Model Coupling:**
+> - **Decision:** Remove all vendor-specific frontier API keys, endpoints, and provider IDs (`KIMI_API_KEY`, `api.moonshot.ai`, `kimi-k2.5-cloudflare`). Standardize on **`Qwen3-1.7B` / `Qwen3-4B`** (Apache 2.0) + deterministic Level-0/1 routers as the sole required runtime.
+> - **Patterns Adopted (Zero Vendor Tax):** (1) *Sparse specialist activation* — inject only the active scoped pack (`drafting`: 9 tools or `redline`: 5 tools) to keep prompt `P99 = 344 < 600` tokens; (2) *Strict JSON tool-call discipline* — `temperature = 0`, constrained `Lino-IR v1.0.0` envelope, fail-closed validator, max-1 self-repair; (3) *Model-agnostic offline paraphrasing seam* — `ml/lino_adk/distill.py` reads optional `TEACHER_API_KEY` (skips cleanly if unset) with verbatim numeric/ID verification; (4) *Two-way door edge gateway* — `cloudflare/worker.ts` uses generic `UPSTREAM_API_KEY` / `UPSTREAM_API_BASE` / `UPSTREAM_MODEL`.
+> - **Crossover Threshold:** Only add a hosted frontier paraphraser/fallback if local `Qwen3-4B` QLoRA fails the `< 65.0%` pivot gate on `fa_phrasing_variant` / OOD slices after tuning.
 
 ---
 

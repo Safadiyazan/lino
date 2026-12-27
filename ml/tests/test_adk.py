@@ -88,7 +88,7 @@ class TestLinoAdk(unittest.TestCase):
 
     def test_circuit_breaker_router_and_runner_self_repair(self) -> None:
         clock = [100.0]
-        br = ProviderCircuitBreaker("kimi-k2.5", threshold=2, cooldown_sec=30.0)
+        br = ProviderCircuitBreaker("edge-gateway-openai", threshold=2, cooldown_sec=30.0)
         br.record_failure(clock[0])
         self.assertTrue(br.can_attempt(clock[0]))
         br.record_failure(clock[0])
@@ -100,7 +100,7 @@ class TestLinoAdk(unittest.TestCase):
 
         def fake_transport(spec: ProviderSpec, _msgs: list[dict[str, str]], _timeout: float) -> str:
             calls["n"] += 1
-            if spec.id == "kimi-k2.5":
+            if spec.id == "edge-gateway-openai":
                 raise RuntimeError("HTTP 429")
             if calls["n"] == 2:
                 return "not-json"
@@ -117,7 +117,7 @@ class TestLinoAdk(unittest.TestCase):
 
         router = AdkModelRouter(
             [
-                ProviderSpec(id="kimi-k2.5", model_id="kimi-k2.5"),
+                ProviderSpec(id="edge-gateway-openai", model_id="qwen3-8b"),
                 ProviderSpec(id="qwen3-ollama", model_id="lino-qwen3-1.7b"),
             ],
             transport_fn=fake_transport,

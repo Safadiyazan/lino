@@ -77,7 +77,7 @@ def _default_http_transport(spec: ProviderSpec, messages: list[dict[str, str]], 
 
 
 class AdkModelRouter:
-    """Ordered fallback router across Kimi/Qwen endpoints with breaker protection."""
+    """Ordered fallback router across local/optional endpoints with breaker protection."""
 
     def __init__(
         self,

@@ -41,13 +41,13 @@ function buildProviderChain(config: AdkHarnessConfig): AdkProviderConfig[] {
     allowExternalConsent: false,
   });
   const mkCloudflare = (): AdkProviderConfig => ({
-    id: 'kimi-k2.5-cloudflare',
-    modelId: config.providers?.['kimi-k2.5-cloudflare']?.modelId ?? DEFAULT_MODEL_IDS['kimi-k2.5-cloudflare'],
-    endpointUrl: config.providers?.['kimi-k2.5-cloudflare']?.endpointUrl ?? config.gatewayUrl,
-    apiKey: config.providers?.['kimi-k2.5-cloudflare']?.apiKey ?? config.gatewayToken,
-    timeoutMs: config.providers?.['kimi-k2.5-cloudflare']?.timeoutMs ?? 12_000,
-    maxOutputTokens: config.providers?.['kimi-k2.5-cloudflare']?.maxOutputTokens ?? 256,
-    allowExternalConsent: config.providers?.['kimi-k2.5-cloudflare']?.allowExternalConsent ?? Boolean(config.externalConsent),
+    id: 'edge-gateway-openai',
+    modelId: config.providers?.['edge-gateway-openai']?.modelId ?? DEFAULT_MODEL_IDS['edge-gateway-openai'],
+    endpointUrl: config.providers?.['edge-gateway-openai']?.endpointUrl ?? config.gatewayUrl,
+    apiKey: config.providers?.['edge-gateway-openai']?.apiKey ?? config.gatewayToken,
+    timeoutMs: config.providers?.['edge-gateway-openai']?.timeoutMs ?? 12_000,
+    maxOutputTokens: config.providers?.['edge-gateway-openai']?.maxOutputTokens ?? 256,
+    allowExternalConsent: config.providers?.['edge-gateway-openai']?.allowExternalConsent ?? Boolean(config.externalConsent),
   });
 
   switch (config.profile) {
@@ -57,7 +57,7 @@ function buildProviderChain(config: AdkHarnessConfig): AdkProviderConfig[] {
       return [mkWeb('qwen3-4b-webgpu'), mkWeb('qwen3-1.7b-webgpu')];
     case 'qwen3-local-ollama':
       return [mkOllama()];
-    case 'kimi-k2.5-cloudflare':
+    case 'edge-gateway-openai':
       return [mkCloudflare()];
     case 'level0-deterministic':
     default:

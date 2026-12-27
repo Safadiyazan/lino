@@ -27,7 +27,7 @@ export const ADK_PROVIDERS = [
   'qwen3-1.7b-webgpu',
   'qwen3-4b-webgpu',
   'qwen3-local-ollama',
-  'kimi-k2.5-cloudflare',
+  'edge-gateway-openai',
 ] as const;
 
 export type AdkProviderId = (typeof ADK_PROVIDERS)[number];

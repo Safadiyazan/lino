@@ -267,7 +267,7 @@ def _validate_endpoint(url: str) -> str:
 
 
 class OpenAICompatPredictor(BasePredictor):
-    """Zero-dependency OpenAI-compatible HTTP predictor (Ollama, vLLM, MLC server, or Kimi-K2.5)."""
+    """Zero-dependency OpenAI-compatible HTTP predictor (Ollama, vLLM, MLC server, or optional gateway)."""
 
     def __init__(
         self,

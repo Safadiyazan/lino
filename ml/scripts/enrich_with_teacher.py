@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Optional teacher paraphraser (MoonshotAI/Kimi-K2.5 or allowlisted OpenAI-compatible API).
+"""Optional teacher paraphraser (allowlisted OpenAI-compatible API).
 
 Security & Quality Guarantees:
-- HTTPS + explicit host allowlist (`api.moonshot.ai`, `api.openai.com`, `localhost`, `127.0.0.1`).
+- HTTPS + explicit host allowlist (`api.openai.com`, `localhost`, `127.0.0.1`).
 - `max_tokens=200`, per-run `--max-requests` spend cap, and 30s request timeout.
 - Real binary `0/1` paraphrase verifier ensuring ALL numeric literals, layer IDs, entity IDs,
   and pin numbers are preserved verbatim after sanitization.
@@ -34,7 +34,7 @@ from lino_ml.schema import (
     validate_command_batch,
 )
 
-ALLOWED_TEACHER_HOSTS = {"api.moonshot.ai", "api.openai.com", "localhost", "127.0.0.1"}
+ALLOWED_TEACHER_HOSTS = {"api.openai.com", "localhost", "127.0.0.1"}
 _NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
 
@@ -115,7 +115,7 @@ def call_teacher(endpoint: str, api_key: str, model: str, prompt: str, pack: str
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Paraphrase Lino prompts with Kimi-K2.5 (optional offline teacher).")
+    parser = argparse.ArgumentParser(description="Paraphrase Lino prompts with an optional OpenAI-compatible teacher.")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=200)
@@ -123,9 +123,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    endpoint = validate_teacher_endpoint(os.environ.get("TEACHER_API_BASE", "https://api.moonshot.ai/v1"))
+    endpoint = validate_teacher_endpoint(os.environ.get("TEACHER_API_BASE", "https://api.openai.com/v1"))
     api_key = os.environ.get("TEACHER_API_KEY", "")
-    model = os.environ.get("TEACHER_MODEL", "kimi-k2.5")
+    model = os.environ.get("TEACHER_MODEL", "qwen3-8b")
 
     cap = min(args.limit, args.max_requests)
     rows = [json.loads(line) for line in args.input.read_text(encoding="utf-8").splitlines() if line.strip()][:cap]

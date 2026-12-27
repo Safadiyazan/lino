@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kimi-K2.5 Teacher -> Qwen3 Student experience distiller with zero-leakage gate."""
+"""Optional model-agnostic Teacher -> Qwen3 Student paraphraser with zero-leakage gate."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def distill_rows(
         out_row = dict(row)
         out_row["id"] = f"{row['id']}_distill"
         out_row["prompt"] = clean_para
-        out_row["distilled_from"] = MODEL_REGISTRY["kimi-k2.5"]["model_id"]
+        out_row["distilled_from"] = MODEL_REGISTRY["teacher-openai-compat"]["model_id"]
         out_row["retention_ttl_days"] = TRACE_LIMITS["retentionTtlDays"]
         out_row["token_estimate"] = {"prompt": ptoks, "completion": row["token_estimate"]["completion"]}
         out_row["messages"] = [
@@ -103,36 +103,36 @@ def distill_rows(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Distill verified Kimi-K2.5 paraphrases into Qwen3 training JSONL.")
+    parser = argparse.ArgumentParser(description="Paraphrase verified prompts via an optional OpenAI-compatible teacher for Qwen3 JSONL.")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--eval-file", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--limit", type=int, default=200)
-    parser.add_argument("--endpoint", type=str, default=MODEL_REGISTRY["kimi-k2.5"]["endpoint"])
+    parser.add_argument("--endpoint", type=str, default=MODEL_REGISTRY["teacher-openai-compat"]["endpoint"])
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     safe_endpoint = validate_endpoint(args.endpoint, allow_cloudflare_workers=True)
-    api_key = load_api_key("KIMI_API_KEY")
+    api_key = load_api_key("TEACHER_API_KEY")
     train_rows = [json.loads(l) for l in args.input.read_text(encoding="utf-8").splitlines() if l.strip()]
     eval_rows = [json.loads(l) for l in args.eval_file.read_text(encoding="utf-8").splitlines() if l.strip()]
     assert_disjoint_from_eval(train_rows, eval_rows)
 
     if args.dry_run:
         print(
-            f"[DRY-RUN OK] Distiller teacher=kimi-k2.5 endpoint={safe_endpoint} "
+            f"[DRY-RUN OK] Distiller teacher=teacher-openai-compat endpoint={safe_endpoint} "
             f"train={len(train_rows)} eval={len(eval_rows)} disjoint=0_overlap key_set={bool(api_key)}"
         )
         return
 
     if not api_key:
-        raise SystemExit("KIMI_API_KEY (or TEACHER_API_KEY) is required when not running with --dry-run.")
+        raise SystemExit("TEACHER_API_KEY is required when not running with --dry-run.")
 
     router = AdkModelRouter(
         [
             ProviderSpec(
-                id="kimi-k2.5-cloudflare",
-                model_id=MODEL_REGISTRY["kimi-k2.5"]["model_id"],
+                id="edge-gateway-openai",
+                model_id=MODEL_REGISTRY["teacher-openai-compat"]["model_id"],
                 endpoint_url=safe_endpoint,
                 api_key=api_key,
                 max_tokens=200,

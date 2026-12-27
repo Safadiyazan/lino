@@ -135,7 +135,7 @@ def format_markdown_report(provider: str, metrics: dict[str, Any]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate LinoAdkRunner trajectories on golden_eval.jsonl.")
     parser.add_argument("--eval-file", type=Path, required=True)
-    parser.add_argument("--provider", choices=["level1-deterministic", "qwen3-ollama", "kimi-k2.5"], default="level1-deterministic")
+    parser.add_argument("--provider", choices=["level1-deterministic", "qwen3-ollama", "edge-gateway-openai"], default="level1-deterministic")
     parser.add_argument("--endpoint", type=str, default=None)
     parser.add_argument("--report-out", type=Path, default=None)
     parser.add_argument("--min-exec-match", type=float, default=0.0)
@@ -146,7 +146,7 @@ def main() -> None:
     det_only = args.provider == "level1-deterministic"
     router = None
     if not det_only:
-        spec_key = "kimi-k2.5" if args.provider == "kimi-k2.5" else "qwen3-8b-local"
+        spec_key = "teacher-openai-compat" if args.provider == "edge-gateway-openai" else "qwen3-8b-local"
         endpoint = validate_endpoint(args.endpoint or MODEL_REGISTRY[spec_key]["endpoint"], allow_cloudflare_workers=True)
         router = AdkModelRouter(
             [
@@ -154,7 +154,7 @@ def main() -> None:
                     id=args.provider,
                     model_id=MODEL_REGISTRY[spec_key]["model_id"],
                     endpoint_url=endpoint,
-                    api_key=load_api_key("KIMI_API_KEY") if args.provider == "kimi-k2.5" else None,
+                    api_key=load_api_key("TEACHER_API_KEY") if args.provider == "edge-gateway-openai" else None,
                     allow_cloudflare_workers=True,
                 )
             ]

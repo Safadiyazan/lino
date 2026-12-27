@@ -8,7 +8,7 @@ Live web app: **`https://safadiyazan.github.io/lino/`**
 
 - **X (Acute Pain Replaced):** Eliminate the `~15–25 min`/cycle static-PDF screenshot markup workaround and `~10–20%` coordinate-loss rework *(bounded planning assumptions pending UXR)* for non-CAD-seat AEC reviewers, project managers, and owners *(bounded planning assumption: `~70–80%` of project collaborators lacking desktop CAD seats)*.
 - **Y (Measurable Target & Guardrails):** Cut routine review/edit turnaround to **`< 2 min`** and raise execution-verified command match from **`34.7% [27.5, 42.6]`** (`level1_rule_router` measured today on `ml/data/golden_eval.jsonl`, `n=150`) to **`>= 80.0%`** *(target awaiting pending hosted-GPU `Qwen3` QLoRA run; **`>= 65.0%`** per active slice)*, with **`0.0%`** invalid mutations, **`< 5.0%`** undo/revert rate, **`<= 4.5 s`** WebGPU P95 goal, and **`$0.00/call`** local inference.
-- **Z (Technical Mechanism):** Compile plain-English intent via browser-local `Qwen3-1.7B/4B` (distilled offline from `MoonshotAI/Kimi-K2.5`) into **`Lino-IR v1.0.0`** — a non-Turing-complete, deterministic 2D command language decoupled from viewport rendering, paired with lossless S-expression (`Lino-S`) plan receipts. See [`docs/LINO_DSL_SPEC.md`](docs/LINO_DSL_SPEC.md).
+- **Z (Technical Mechanism):** Compile plain-English intent via browser-local **`Qwen3-1.7B/4B`** (Apache 2.0, zero external API keys required) into **`Lino-IR v1.0.0`** — a non-Turing-complete, deterministic 2D command language decoupled from viewport rendering, paired with lossless S-expression (`Lino-S`) plan receipts. See [`docs/LINO_DSL_SPEC.md`](docs/LINO_DSL_SPEC.md).
 
 ## Two-Tier Footprint & v1 Scope
 

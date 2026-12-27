@@ -104,7 +104,7 @@ class PackSkill(Skill):
 
 
 class SkillRegistry:
-    """Indexes skills and exposes active tool schemas for Kimi/Qwen portability."""
+    """Indexes skills and exposes active tool schemas for OpenAI/Qwen portability."""
 
     def __init__(self) -> None:
         self._skills: dict[str, PackSkill] = {}

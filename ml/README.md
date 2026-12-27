@@ -2,9 +2,9 @@
 
 This directory contains the reproducible **CPU workbench** (Python 3.12 stdlib only) and **GPU QLoRA pipeline** to train tiny Apache-2.0 models (**Qwen3-1.7B** primary ~1.1 GB `q4f16_1` WebGPU, **Qwen3-4B** ~2.4 GB high-accuracy) that compile natural-language AEC goals into strict `schema/lino-dsl.v1.json` commands with **zero external APIs**.
 
-## Why Tiny Student + Optional Kimi-K2.5 Offline Teacher?
-- **MoonshotAI/Kimi-K2.5** is a 1.04T-total / 32B-active MoE frontier model — impossible to run inside a browser tab.
-- We keep Kimi-K2.5 strictly as an **optional offline teacher paraphraser** (`scripts/enrich_with_teacher.py`) while the shipping runtime runs **100% locally in WebGPU** (Qwen3-1.7B / Qwen3-4B) behind a zero-token **Level-0 deterministic router**.
+## Why Tiny Local Student (`Qwen3`) + Zero-API Default?
+- Large MoE frontier models are impossible to run inside a browser tab and introduce API-key, cost, and privacy drag.
+- Lino standardizes **100% on `Qwen3-1.7B` / `Qwen3-4B`** (Apache 2.0, browser WebGPU / local Ollama) behind a zero-token **Level-0 deterministic router**, keeping `scripts/enrich_with_teacher.py` and `lino_adk/distill.py` as an **optional, model-agnostic offline paraphraser** (`TEACHER_API_KEY`, skipped by default).
 
 ## Quickstart (CPU-Only, Zero Pip Install)
 

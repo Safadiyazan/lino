@@ -39,7 +39,7 @@ def detect_runtime() -> dict[str, Any]:
         "python": sys.version.split()[0],
         "has_gpu": has_gpu,
         "gpu_name": gpu_name,
-        "kimi_key_present": bool(load_api_key("KIMI_API_KEY")),
+        "teacher_key_present": bool(load_api_key("TEACHER_API_KEY")),
         "models": list(MODEL_REGISTRY.keys()),
         "in_hosted_notebook": "COLAB_RELEASE_TAG" in os.environ or "KAGGLE_KERNEL_RUN_TYPE" in os.environ,
     }
@@ -118,7 +118,7 @@ def run_baseline_eval(eval_file: Path, report_out: Path, *, min_abstention_recal
     )
 
 
-def run_kimi_distillation(
+def run_optional_teacher_distillation(
     train_file: Path,
     eval_file: Path,
     output_file: Path,
@@ -126,9 +126,9 @@ def run_kimi_distillation(
     limit: int = 200,
     dry_run: bool = False,
 ) -> bool:
-    """Run Kimi-K2.5 distillation if secret is set; otherwise skip cleanly."""
-    if not dry_run and not load_api_key("KIMI_API_KEY"):
-        print("[SKIP] KIMI_API_KEY not configured — skipping teacher distillation and keeping synthetic train set.")
+    """Run optional offline teacher paraphrasing if TEACHER_API_KEY is set; otherwise skip cleanly."""
+    if not dry_run and not load_api_key("TEACHER_API_KEY"):
+        print("[SKIP] TEACHER_API_KEY not configured — skipping optional paraphrasing and keeping synthetic train set.")
         return False
     cmd = [
         sys.executable,
@@ -237,7 +237,7 @@ def main() -> None:
         root = Path(tmp)
         train_p, val_p, eval_p = prepare_datasets(root / "data", root / "golden.jsonl", train_size=24, val_size=12, eval_size=12)
         run_baseline_eval(eval_p, root / "adk_eval.md", min_abstention_recall=0.95)
-        run_kimi_distillation(train_p, eval_p, root / "distilled.jsonl", limit=4, dry_run=True)
+        run_optional_teacher_distillation(train_p, eval_p, root / "distilled.jsonl", limit=4, dry_run=True)
         run_qwen3_training(args.model, train_p, val_p, root / "ckpt", dry_run=True)
         export_qwen3_bundles(args.model, root / "ckpt", root / "exported", dry_run=True)
         (root / "exported").mkdir(parents=True, exist_ok=True)
