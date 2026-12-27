@@ -3,7 +3,7 @@
 | Attribute | Value |
 | :--- | :--- |
 | **Status** | Approved Pre-Dev Blueprint (`/xfn` 7-Hat Audit Completed) |
-| **Contracts** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`1.0.0`), [`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json) (`1.0.0`) |
+| **Contracts** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`1.0.0`), [`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json) (`1.0.0`), [`docs/LINO_DSL_SPEC.md`](LINO_DSL_SPEC.md) |
 | **Primary Models** | `Qwen/Qwen3-1.7B` (browser WebGPU primary), `Qwen/Qwen3-4B` (WebGPU high-accuracy), `MoonshotAI/Kimi-K2.5` (offline distiller & optional deferred gateway) |
 | **Reference Pattern** | Production agent patterns from `atlas-agents` (`Perceive -> Plan -> Act -> Observe`, skill registries, handoffs, circuit-breaker routing, 4-layer guardrails, rollback harness, distillation, trajectory evaluation) |
 
@@ -13,16 +13,18 @@
 
 Lino needs a clean, composable **Agent Development Kit (ADK)** across both the browser app (`src/adk/`) and the Python ML workbench (`ml/lino_adk/`) so Kimi and Qwen models plug into the exact same deterministic CAD engine without duplicating geometry logic, leaking raw `.dwg` binaries, or cluttering the drafter UI.
 
-- **Target Persona & Baseline Pain:** Civil/architectural drafters and reviewers executing multi-step layer, offset, dimension, and redline workflows locally with zero raw drawing upload.
+- **Target Persona & Baseline Pain:** Non-CAD-seat AEC reviewers, project managers, and owners *(bounded planning assumption: `~70–80%` of project collaborators lacking desktop CAD seats)* — plus drafters running routine multi-step layer, offset, dimension, and redline workflows locally with zero raw drawing upload.
   - **Measured Baseline (`ml/data/golden_eval.jsonl`, `n=150`, 0% scene/prompt overlap):** `level1_rule_router` achieves **`34.7% [27.5, 42.6]`** execution-verified match (`0.0%` on `drafting_multi`, `14.5%` on `drafting_single`, `20.0%` on `redline_workflow`), leaving **+65.3 pp** headroom for distilled Qwen3 weights.
-- **Falsifiable Target & Kill Gate:**
+- **Wire Language Note (`Lino-IR` vs. `Lino-S`):** `Lino-IR v1.0.0` JSON (`schema/lino-dsl.v1.json`) is the **frozen wire contract** for Qwen3/Kimi QLoRA training and constrained decoding (XGrammar/`response_format: json_object`). `Lino-S` (defined in [`docs/LINO_DSL_SPEC.md`](LINO_DSL_SPEC.md)) serves as a **lossless S-expression display receipt in v1** and a gated Phase-2 ablation candidate.
+- **Falsifiable Target & Kill Gates:**
   - **Success:** Distilled `Qwen3-1.7B` QLoRA reaches **`>= 80.0%`** execution-verified match (`>= 65.0%` per active slice), **`>= 95.0%`** schema validity, **`>= 95.0%`** abstention recall, **`< 5.0%`** destructive revert rate, and **`0.0%`** invalid mutations while staying **`< 600`** prompt tokens.
-  - **Kill / Pivot Gate:** If distilled `Qwen3-1.7B` remains **`< 65.0%`** execution match after one Kimi-K2.5 paraphrased distillation + hyperparameter pass, promote `Qwen3-4B` as primary WebGPU target (or restrict v1 auto-execution to `redline` + `level1_rule_router`).
+  - **ML Pivot Gate:** If distilled `Qwen3-1.7B` remains **`< 65.0%`** execution match after one `Kimi-K2.5` paraphrased distillation + hyperparameter pass, promote `Qwen3-4B` as primary WebGPU target (or restrict v1 auto-execution to `redline` + `level1_rule_router`).
+  - **Product Kill Gate:** If pilot users show **`< 50%`** task completion under `2 min` OR **`> 30%`** opt-in WebGPU weight-download drop-off, ship v1 as Level-0 deterministic + direct manipulation tools while keeping WebGPU AI opt-in for workstations.
 - **Explicit Non-Goals (This Milestone):**
-  - No live Cloudflare account provisioning or billing setup yet (ship stateless, tested stubs under `cloudflare/` ready for later deployment).
+  - No live edge-gateway account provisioning or billing setup yet (ship stateless, tested stubs under `cloudflare/` ready for later deployment).
   - No modification to `src/engine/*`, `src/services/aiClient.ts`, `tests/cadEngine.test.ts`, or `ml/tests/test_workbench.py`.
   - No running `Kimi-K2.5` (`1.04T` total / `32B` active MoE) inside browser memory.
-  - No exposing raw 5-backend controls, endpoint URLs, or `.jsonl` exports in the default drafter rail view.
+  - No exposing raw 5-backend controls, endpoint URLs, or `.jsonl` exports in the default reviewer/drafter rail view.
 
 ---
 
