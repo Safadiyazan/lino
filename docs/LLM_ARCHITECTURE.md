@@ -3,41 +3,40 @@
 | Attribute | Value |
 | :--- | :--- |
 | **Author** | Lino Core Pod (`/pm`, `/tl`, `/sci`, `/swe`, `/sec`, `/qa`) |
-| **Status** | Approved Design — CPU Workbench Verified (`feat/lino-cad-llm-workbench`) |
-| **Target Runtime** | 100% Browser WebGPU (`Qwen3-1.7B` primary, `Qwen3-4B` high-accuracy, Apache 2.0) |
+| **Status** | Shipped Workbench — Run 1 Complete (`76.0%` [68.6, 82.1], `3` epochs / `297` steps); see [`EVALUATION_AND_SCIENCE.md`](EVALUATION_AND_SCIENCE.md) |
+| **Target Runtime** | 100% Browser WebGPU (`Qwen3-1.7B` primary, `Qwen3-4B` high-accuracy, `Apache-2.0`) |
 | **Canonical Contract** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`schema_version: "1.0.0"`) |
-| **Offline Teacher** | `MoonshotAI/Kimi-K2.5` (optional paraphraser only; never called at runtime) |
+| **Optional Offline Paraphraser** | Model-agnostic OpenAI-compatible seam (`TEACHER_API_KEY`; optional, never called at runtime) |
 
 ---
 
 ## 1. Executive Summary & Target User Pain
 
-Lino replaces cloud-hosted CAD AI APIs with a **100% browser-local, Apache-2.0 small-model compiler** (`Qwen3-1.7B-q4f16_1-MLC` ~1.1 GB primary; `Qwen3-4B-q4f16_1-MLC` ~2.4 GB optional) gated behind a **zero-token Level-0 deterministic router** and a **fail-closed 2D geometry validator**.
+Lino replaces cloud-hosted CAD AI APIs with a **100% browser-local, Apache-2.0 small-model compiler** (`Qwen3-1.7B-q4f16_1` ~1.1 GB primary; `Qwen3-4B-q4f16_1` ~2.4 GB optional) gated behind a **zero-token Level-0 deterministic router** and a **fail-closed 2D geometry validator**.
 
-- **Primary Persona & Status-Quo Pain *(Bounded Planning Assumptions — pending Day-5 UXR validation)*:**
-  - **Who:** Senior Civil / Traffic Project Managers & Design Reviewers reviewing junior `.dwg` submittals (e.g., arterial intersections, utility corridors) without dedicated desktop CAD seats.
+- **Primary Persona & Status-Quo Pain *(Bounded Planning Assumptions — pending real-`.dwg` UXR validation)*:**
+  - **Who:** Senior Civil / Traffic Project Managers & Design Reviewers reviewing junior `.dwg` submittals without dedicated desktop CAD seats.
   - **Current Workaround:** Launching heavyweight desktop CAD suites (`~$2,000+/yr` seat license, multi-minute startup) or taking screenshots to mark up in PDF tools and email revision notes — losing coordinate precision and risking accidental file corruption or cloud NDA breaches.
   - **Baseline Friction (Planning Bounds):** `~15–25 min` per routine layer cleanup + redline cycle, `~10–20%` rework from ambiguous screenshot comments without pinned world coordinates, and `0%` tolerance for uploading proprietary municipal/defense `.dwg` files to external AI backends.
 
-Instead of uploading raw `.dwg` binaries, the model receives a sanitized, `< 350`-token `SceneDigest` (**P50=`327` / P90=`334` / P99=`344` tokens**) and emits strict `schema_version: "1.0.0"` tool calls scoped to **2 active v1 packs** (`drafting`, `redline`), while failing closed on stubbed Phase-2 site and environmental analysis packs (`site_massing`, `forma_analysis`). On our leakage-free `golden_eval.jsonl` (`n=150`, **0% scene overlap, 0% verbatim prompt overlap**, 2 held-out OOD templates), `level1_rule_router` scores **34.7% `[27.5, 42.6]`** execution-verified match (**100.0%** schema validity, **100.0%** abstention recall), leaving **+65.3 pp** headroom (`drafting_multi` **0.0%**, `drafting_single` **14.5%**, `redline_workflow` **20.0%**) for fine-tuned Qwen3-1.7B/4B weights to earn their download cost.
+Instead of uploading raw `.dwg` binaries, the model receives a sanitized, `< 350`-token `SceneDigest` (**P50=`327` / P90=`334` / P99=`344` / max=`345` tokens**) and emits strict `schema_version: "1.0.0"` tool calls scoped to **2 active v1 packs** (`drafting`, `redline`), while failing closed on stubbed Phase-2 site and environmental analysis packs (`site_massing`, `forma_analysis`). On our synthetic zero-leakage `golden_eval.jsonl` (`n=150`, `5–8`-entity scenes, **0% scene overlap, 0% verbatim prompt overlap**, 2 held-out OOD templates), `level1_rule_router` scores **34.7% `[27.5, 42.6]`** execution-verified match and Run 1 **`Qwen3-1.7B` QLoRA (`3` epochs / `297` steps)** scores **`76.0% [68.6, 82.1]`** (`drafting_multi = 39.1%`, silent wrong-geometry = `12.0%`).
 
 ---
 
 ## 2. The 10x Technical Insight, Goals & Non-Goals
 
-- **10x Technical Insight:** *Hierarchical Skill-Pack Routing + Deterministic Geometry Kernel.* A frontier model like `MoonshotAI/Kimi-K2.5` (`1.04T` total / `32B` active MoE) cannot run inside a browser tab and introduces privacy/COGS drag. Constraining generation to **compiled command JSON over scoped 5–9-tool packs** and offloading all coordinate math (miter-clamped offsets, area/length calculations, pin indexing) to a deterministic TypeScript/Python kernel lets a **1.7B 4-bit WebGPU model** run at **`$0.00`/call** with **0 bytes uploaded**.
+- **10x Technical Insight:** *Hierarchical Skill-Pack Routing + Deterministic Geometry Kernel.* Large frontier MoE models cannot run inside a browser tab and introduce privacy/COGS drag. Constraining generation to **compiled command JSON over scoped 5–9-tool packs** and offloading all coordinate math (miter-clamped offsets, area/length calculations, pin indexing) to a deterministic TypeScript/Python kernel lets a **1.7B 4-bit WebGPU model** run at **`$0.00`/call** with **0 bytes uploaded**.
 
 ### Goals (v1)
-1. **Strict Single-Source DSL:** Exact parity between `schema/lino-dsl.v1.json`, `src/engine/dslSchema.ts`, and `ml/lino_ml/schema.py` (CI-enforced, including DoS caps `maxPointsPerPolyline=256`, `maxIdsPerCommand=100`, `maxDigestLayers=32`, `maxDigestPins=50`, `maxScale=1000`, `maxLayerNameLength=64`).
+1. **Strict Single-Source DSL:** Exact parity between `schema/lino-dsl.v1.json`, `src/engine/dslSchema.ts`, and `ml/lino_ml/schema.py` (DoS caps `maxPointsPerPolyline=256`, `maxIdsPerCommand=100`, `maxDigestLayers=32`, `maxDigestPins=50`, `maxScale=1000`, `maxLayerNameLength=64`).
 2. **Privacy-First Local Inference:** Zero raw `.dwg` geometry leaves browser memory; WebLLM loads lazily via dynamic import; `src/engine/` remains decoupled from UI chrome.
-3. **Token & Cost Discipline:** Hard pre-call check ensures every prompt `< 600` tokens (measured P99=`344`). Exact commands run at `0` tokens via Level-0.
-4. **Leakage-Free CPU Workbench + Turnkey GPU Pipeline:** Disjoint scene + phrasing splits, automated 0% overlap gate, execution-verified eval harness with CIs/latency/ECE, and Unsloth/TRL QLoRA + WebLLM/GGUF export pipeline (`assistant_only_loss: true`).
+3. **Token & Cost Discipline:** Hard pre-call check ensures every prompt `< 600` tokens (measured P99=`344`, max=`345`). Exact commands run at `0` tokens via Level-0.
+4. **Leakage-Free CPU Workbench + Turnkey GPU Pipeline:** Disjoint scene + phrasing splits, automated 0% overlap gate, execution-verified eval harness with CIs/latency, and Unsloth/TRL QLoRA + WebLLM/GGUF export pipeline (`assistant_only_loss: true`).
 
 ### Explicit Non-Goals (v1)
-- Running `Kimi-K2.5` (`1.04T` MoE) in-browser or shipping mandatory hosted API keys.
+- Running giant frontier MoE models in-browser or shipping mandatory hosted API keys.
 - Enabling Phase-2 site & environmental analysis packs (`site_massing`, `forma_analysis` remain `status: "todo"` and fail closed).
 - 3D solid modeling, 3D IFC/BIM parsing, or raw WebGL vertex generation from LLM tokens.
-- Modifying `src/App.tsx` UI layout during this workbench milestone (zero UI churn).
 
 ---
 
@@ -66,7 +65,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **A. Chosen: Level-0 + Qwen3-1.7B/4B WebGPU** | **100% local (0 bytes)** | **`$0.00`** | ~0.06–2.2ms (L0/L1) / ~2.0–4.3s (WebGPU) | ~1.1 GB (1.7B) / ~2.4 GB (4B) | Default for municipal/defense privacy, static hosting, `< 600`-token scoped packs. |
 | **B. Local Workstation Ollama (Qwen3-8B/27B)** | 100% local | `$0.00` (user GPU) | ~0.8–2.0s | 5–16 GB install | Wins if users lack WebGPU or multi-pack chains (`> 4` calls) drop 1.7B below `80%` exec match. |
-| **C. Cloud API (`Kimi-K2.5` / Frontier)** | Metadata leaves device | `~$0.20–$0.60` | ~1.0–3.0s | 0 MB | Wins for mobile/thin-clients OR if Phase-2 Forma (`> 25` tools) beats 4B by `> 10 pp`. |
+| **C. Optional Cloud Gateway (OpenAI-compat)** | Metadata leaves device | `~$0.20–$0.60` | ~1.0–3.0s | 0 MB | Wins for mobile/thin-clients OR if Phase-2 Forma (`> 25` tools) beats 4B by `> 10 pp`. |
 
 ---
 
@@ -100,7 +99,7 @@ flowchart LR
 ## 5. Scientific Method, Baselines & Evaluation Rubric (`/sci`)
 
 ### Pre-Committed Falsifiable Hypothesis
-> **If** we fine-tune `Qwen3-1.7B` (QLoRA `r=16`, `alpha=32`, 3 epochs, `assistant_only_loss=true`) on the 1,800 execution-verified examples from `lino_ml.dataset_gen` (optionally enriched via `Kimi-K2.5` paraphrasing with verified numeric/ID preservation), **then** execution-verified match on the zero-leakage `golden_eval.jsonl` (`n=150`) will rise from **`34.7% [27.5, 42.6]`** (`level1_rule_router`) to **`>= 80.0%`** while keeping schema validity **`>= 95.0%`**, abstention recall **`>= 95.0%`**, and prompt budget **`< 600` tokens** (P99).
+> **If** we fine-tune `Qwen3-1.7B` (QLoRA `r=16`, `alpha=32`, 3 epochs, `assistant_only_loss=true`) on the 1,800 execution-verified examples from `lino_ml.dataset_gen` (optionally enriched via `TEACHER_API_KEY` paraphrasing with verified numeric/ID preservation), **then** execution-verified match on the zero-leakage `golden_eval.jsonl` (`n=150`) will rise from **`34.7% [27.5, 42.6]`** (`level1_rule_router`) to **`>= 80.0%`** while keeping schema validity **`>= 95.0%`**, abstention recall **`>= 95.0%`**, and prompt budget **`< 600` tokens** (P99).
 >
 > **Kill / Escalate Criterion:** If `Qwen3-1.7B` scores `< 65.0%` exec match after teacher paraphrasing + 1 hyperparameter pass, escalate primary recommendation to `Qwen3-4B` (or restrict v1 automated execution to `redline` + `level1_rule_router`).
 
@@ -114,14 +113,14 @@ flowchart LR
 | :--- | :---: | ---: | :---: | :---: | ---: | :---: | :--- |
 | **L0: `level0_keyword`** | 100.0% [97.5,100.0] | 26.7% | **24.7% [18.5,32.1]** | 0.252 / 1.0 / 0.402 | 0.6923 | 0.02 / 0.04 | **Measured** (CPU) |
 | **L1: `level1_rule_router`** | 100.0% [97.5,100.0] | 34.7% | **34.7% [27.5,42.6]** | 0.274 / 1.0 / 0.43 | 0.6033 | 0.06 / 2.19 | **Measured** (CPU) |
-| **L2a: `Qwen3-1.7B` QLoRA** | *Target ≥ 95%* | *Target ≥ 90%* | ***Target ≥ 80%*** | *Target F1 ≥ 0.90* | *Target ≤ 0.08* | *Est. P95 ~4.0s* | **Pending GPU run** |
-| **L2b: `Qwen3-4B` QLoRA** | *Target ≥ 97%* | *Target ≥ 93%* | ***Target ≥ 86%*** | *Target F1 ≥ 0.93* | *Target ≤ 0.06* | *Est. P95 ~6.5s* | **Pending GPU run** |
+| **L2a: `Qwen3-1.7B` Run 1 (3 ep.)** | **100.0%** | — | **76.0% [68.6, 82.1]** | 0.673 / 1.0 / 0.804 | *Pending `val` fit* | 970 / 2,625 ms *(P95: 1,767 T4)* | **Measured** (Run 1) |
+| **L2b: `Qwen3-4B` QLoRA** | *Target ≥ 97%* | *Target ≥ 93%* | ***Target ≥ 86%*** | *Target F1 ≥ 0.93* | *Target ≤ 0.06* | *Est. P95 ~6.5s laptop* | **Contingency** |
 | **Oracle Ceiling** | 100.0% | 100.0% | **100.0%** | 1.0 / 1.0 / 1.0 | 0.0 | — | Theoretical |
 
-*Wired Ablation Plan (GPU phase):* `--ablate full` vs `--ablate no_digest_pins` in `eval_harness.py`, flat 14-tool prompt vs 2-pack prompt, and synthetic-only vs verified `Kimi-K2.5`-paraphrased train set.
+*Wired Ablation Plan (GPU phase):* `--ablate full` vs `--ablate no_digest_pins` in `eval_harness.py`, flat 14-tool prompt vs 2-pack prompt, and synthetic-only vs verified teacher-paraphrased train set.
 
 ### Zero-Leakage Splits, Seen vs. OOD & Root-Cause Failure Taxonomy
-- **Verified Zero Leakage (`assert_zero_leakage()`):** **0%** `scene_id` overlap, **0%** exact-prompt overlap across `train` (`1,800` rows, `600` scenes), `val` (`250` rows, `100` scenes, unseen layer names), and `golden_eval` (`150` rows, `75` scenes, unseen layer names + **2 held-out OOD templates** `utility_corridor`, `office_floorplan`), with deterministic spatial coordinate jitter per scene.
+- **Verified Zero Leakage:** `assert_zero_leakage()` (`dataset_gen.py:440-453`) checks exact prompt overlap only; independent split verification confirms **0%** `scene_id` and **0%** exact-prompt overlap across `train` (`1,800` rows, `600` scenes), `val` (`250` rows, `100` scenes), and `golden_eval` (`150` rows, `75` scenes + **2 held-out OOD templates** `utility_corridor`, `office_floorplan`). Note: `18/19` train layer names appear in `val`/`golden_eval` (layer names are **not** unseen).
 - **Online Experiment Design (Phase 2):** Org/workspace-level cluster-randomized A/B powered at 80% for `+8 pp` MDE over 2 full weekly cycles, SRM check (`p > 0.001`), and **Week-1 vs. Week-2 novelty-decay split**.
 - **Measured Seen vs. OOD Split (`level1_rule_router`):** `seen` (`n=102`): **33.3%** (`34/102`); `ood` (`n=48`): **37.5%** (`18/48`).
 - **Measured Slice Breakdown (`golden_eval.jsonl`):**
@@ -142,14 +141,14 @@ flowchart LR
 
 ## 6. Security, Privacy & Threat Model (`/sec` — STRIDE)
 
-| Threat | Attack Vector | Mitigation Implemented |
+| Threat | Attack Vector | Mitigation Implemented & Open P0 Caveats (see [`SECURITY_AND_PRIVACY.md`](SECURITY_AND_PRIVACY.md)) |
 | :--- | :--- | :--- |
-| **Tampering / Prompt Injection** | Instructions inside DWG `TEXT`, filenames, bidi/RTL overrides, or cross-pack tool escalation. | `sanitizeDrawingText()` strips control/bidi chars (`\u202a–\u202e`, `\u2066–\u2069`), `<`/`>`, secrets/PII (`sk_*`, `Bearer`, emails), and injection phrases; `allowedPacks` passed from `aiClient.ts` blocks cross-pack calls; `Layer.locked` blocks `delete_*`/`transform_*`. |
-| **Information Disclosure / SSRF** | Raw `.dwg` upload, `file://` or hostile HTTP endpoints, leaking API keys/emails in errors, or implicit PDF pin leaks. | HTTPS + localhost allowlist (`validateEndpointUrl` / `validate_teacher_endpoint`); `redactSecrets()` on error messages; `prepare_export.includePins` defaults to **`false`**; zero raw vertices in `SceneDigest`. |
-| **Denial of Service (DoS)** | Unbounded arrays, `NaN`/`1e30` coords, hung HTTP/WebLLM calls, duplicate concurrent downloads, or runaway retry/spend loops. | `DSL_LIMITS` enforces `maxCommandsPerBatch=20`, `maxPointsPerPolyline=256`, `maxIdsPerCommand=100`, `maxDigestLayers=32`, `maxDigestPins=50`, `maxCoordAbs=1e6`, `maxScale=1000`; `AbortSignal.timeout(30_000)`, single-flight WebLLM init mutex, `maxRetries ∈ [0,1]`, `maxOutputTokens<=512`, `maxCallsPerSession=60`, and pre-call `<600` token check. |
-| **Destructive Actions** | Accidental deletion or external export without review. | Host-set `requireConfirmation` / `confirmed` gate in `executeCommandBatch()` + `requiresConfirmation` flag on `AgentPlanResponse`. |
-| **Data Retention & Erasure** | Stale synthetic teacher outputs or cached WebLLM weights left on device. | `ml/data/generated/` is gitignored with **`retention_ttl_days: 90`** stamped in teacher outputs; `LinoAgentRuntime.purgeWorkspaceData()` unloads engine state and deletes WebLLM/MLC/Lino CacheStorage entries. |
-| **License Isolation** | GPL-3.0 `LibreDWG` WASM mixing with Apache-2.0 `Qwen3` / MIT app code. | `LibreDWG` runs strictly in `src/worker/dwgParser.worker.ts` communicating via JSON messages only. |
+| **Tampering / Prompt Injection** | Instructions inside DWG `TEXT`, filenames, bidi/RTL overrides, or cross-pack tool escalation. | `sanitizeDrawingText()` strips control/bidi chars (`\u202a–\u202e`, `\u2066–\u2069`), `<`/`>`, secrets/PII (`sk_*`, `Bearer`, emails), and injection phrases; `allowedPacks` passed from `aiClient.ts` blocks cross-pack calls; `Layer.locked` blocks `delete_*`/`transform_*` *(open P0: unchecked on `add_*`, `offset_entities.targetLayer`, and `locked: false` unlock)*. |
+| **Information Disclosure / SSRF** | Raw `.dwg` upload, `file://` or hostile HTTP endpoints, leaking API keys/emails in errors, or implicit PDF pin leaks. | HTTPS + localhost allowlist (`validateEndpointUrl` / `validate_teacher_endpoint`); `redactSecrets()` on error messages; `prepare_export.includePins` schema defaults to `false` *(open P0: `App.tsx:1629,1846` always passes `pins` in UI export)*; zero raw vertices in `SceneDigest`. |
+| **Denial of Service (DoS)** | Unbounded arrays, `NaN`/`1e30` coords, hung HTTP/WebLLM calls, duplicate concurrent downloads, or runaway retry/spend loops. | `DSL_LIMITS` enforces `maxCommandsPerBatch=20`, `maxPointsPerPolyline=256`, `maxIdsPerCommand=100`, `maxDigestLayers=32`, `maxDigestPins=50`, `maxCoordAbs=1e6`, `maxScale=1000`; `AbortSignal.timeout` on HTTP fetches *(open P0: `router.ts:204` ignores `AbortSignal` on WebLLM decode; `cadEngine.ts:614` caps `250` post-loop only, absent in `engine.py`)*, single-flight WebLLM init mutex, `maxRetries ∈ [0,1]`, `maxOutputTokens<=512`, `maxCallsPerSession=60`, and pre-call `<600` token check. |
+| **Destructive Actions** | Accidental deletion or external export without review. | `requireConfirmation` / `confirmed` gate in `executeCommandBatch()` *(open P0: `cadEngine.ts:256` fails open if omitted — invert to default `true`)*. |
+| **Data Retention & Erasure** | Stale synthetic teacher outputs or cached WebLLM weights left on device. | `ml/data/generated/` is gitignored with **`retention_ttl_days: 90`** stamped in teacher outputs; `purgeWorkspaceData()` exists at `src/adk/harness.ts:487` *(open P0: not yet wired to UI button)*. |
+| **License Isolation** | GPL-3.0 `LibreDWG` WASM mixing with `Apache-2.0` app code & `Qwen3` weights. | **Open P0:** `src/worker/dwgParser.worker.ts` is currently a 23-line mock stub; `dwgParser.ts` runs on main thread. Worker isolation alone does not clear GPL-3.0 bundling — see DWG Decoder Adapter ADR in [`BRAND_AND_GTM.md`](BRAND_AND_GTM.md). |
 
 ---
 
@@ -172,5 +171,5 @@ flowchart LR
 | :--- | :--- | :--- |
 | **M1: Contract & Deterministic Kernel** | `schema/lino-dsl.v1.json`, hardened `src/engine/*`, `src/services/aiClient.ts`, `tests/cadEngine.test.ts` | **Done** (`feat/lino-cad-llm-workbench`) |
 | **M2: Leakage-Free ML Workbench & Baselines** | `ml/lino_ml/*`, `golden_eval.jsonl` (`n=150`), `baseline_eval_report.md`, `train_qlora.py`, `export_webllm_and_gguf.py`, Colab notebook | **Done** (CPU verified) |
-| **M3: GPU QLoRA Training, Ablations & Calibration** | Run `train_lino_qwen3.ipynb` on T4/A10G GPU; log real `Qwen3-1.7B`/`4B` scores, ablations & calibrated `τ` | **Next** (User GPU / Colab) |
-| **M4: Live Browser WebGPU & Forma Packs** | Wire `LinoAgentRuntime` into `src/App.tsx`; implement Phase-2 `site_massing` & `forma_analysis` packs | **Phase 2 TODO** |
+| **M3: GPU QLoRA Training, Ablations & Calibration** | Run 1 (`3` ep., `76.0%`) complete in [`../ml/reports/qwen3_1_7b_colab_run1.md`](../ml/reports/qwen3_1_7b_colab_run1.md); Run 2 diagnostics, `τ` calibration & `4B` escalation queued | **In Progress** |
+| **M4: Browser `AgentRail` & Forma Packs** | `AgentRail` + `LinoAdkHarness` wired into `App.tsx`; Phase-2 `site_massing` & `forma_analysis` remain `status: "todo"` stubs | **UI Wired / Packs TODO** |

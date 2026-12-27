@@ -4,7 +4,7 @@
 | :--- | :--- |
 | **Status** | Approved Specification — `Lino-IR v1.0.0` Frozen Wire Contract + `Lino-S` v1.1/v2 RFC |
 | **Contracts** | [`schema/lino-dsl.v1.json`](../schema/lino-dsl.v1.json) (`1.0.0`), [`schema/lino-trace.v1.json`](../schema/lino-trace.v1.json) (`1.0.0`) |
-| **Target Runtimes** | `Qwen/Qwen3-1.7B` (browser WebGPU primary), `Qwen/Qwen3-4B` (WebGPU high-accuracy), `MoonshotAI/Kimi-K2.5` (offline distiller & optional deferred gateway), Level-0/1 deterministic routers |
+| **Target Runtimes** | `Qwen/Qwen3-1.7B` (browser WebGPU primary; Run 1 **`76.0%`**, `3` ep.), `Qwen/Qwen3-4B` (WebGPU escalation), optional `TEACHER_API_KEY` offline paraphraser / deferred edge gateway, Level-0/1 deterministic routers |
 | **Scope** | Specification & hardening backlog only; zero code/schema changes prior to hosted GPU QLoRA validation |
 
 ---
@@ -24,9 +24,9 @@ Non-technical AEC stakeholders do **not** buy or want to learn a new symbolic la
 - **Internal Strategic Positioning (`X-Y-Z` Statement):**
   - **X (Acute Pain Replaced):** Eliminate the `~15–25 min`/cycle static-PDF screenshot markup workaround and `~10–20%` coordinate-loss rework *(bounded planning assumptions pending UXR)* experienced by **non-CAD-seat AEC reviewers, project managers, and project owners** *(bounded planning assumption: `~70–80%` of AEC project collaborators who lack heavy desktop CAD seats)*.
   - **Y (Measurable Target, Guardrails & Two-Tier Footprint):** Cut routine review/redline and simple layer-edit turnaround from `~15–25 min` to **`< 2 min`**, and lift execution-verified command match from **`34.7% [27.5, 42.6]`** (`level1_rule_router` measured baseline on `ml/data/golden_eval.jsonl`, `n=150`) to **`>= 80.0%`** (**`>= 65.0%`** per active slice), with **`0.0%`** invalid mutations, **`< 5.0%`** undo/revert rate, **`<= 4.5 s`** WebGPU P95, and **`$0.00/call`** local inference across an honest **Two-Tier Footprint**:
-    - **Instant Core (zero weight download, any laptop):** `341.13 kB` raw / `101.93 kB` gzip UI shell (`index.html` + `index.js` + `index.css`) + lazy `7.88 MB` raw / `2.06 MB` gzip `.dwg` WASM decoder (`+217.30 kB` glue JS) + zero-weight deterministic Level-0 commands.
+    - **Instant Core (zero weight download, any laptop):** `343.27 kB` raw / `102.07 kB` gzip UI shell (`index.html` + `index.js` + `index.css`) + lazy `7.88 MB` raw / `2.03 MB` gzip `.dwg` WASM decoder (`+217.30 kB` glue JS; currently duplicated in `dist/wasm/`) + zero-weight deterministic Level-0 commands.
     - **Opt-In Local WebGPU AI (one-time cached):** `~1.1 GB` (`Qwen3-1.7B-q4f16_1`) or `~2.4 GB` (`Qwen3-4B-q4f16_1`) weights loaded lazily on supported WebGPU laptops.
-  - **Z (Technical Mechanism):** Compile plain-English intent via browser-local `Qwen3-1.7B/4B` (distilled offline from `MoonshotAI/Kimi-K2.5`) into **`Lino-IR v1.0.0`**, a non-Turing-complete deterministic command IR paired with a **lossless S-expression display projection (`Lino-S`)**, leaving all geometry math, snap invariants, and rendering strictly inside the client-side engine.
+  - **Z (Technical Mechanism):** Compile plain-English intent via browser-local `Qwen3-1.7B/4B` (`Apache-2.0`; optional offline `TEACHER_API_KEY` paraphrasing) into **`Lino-IR v1.0.0`**, a non-Turing-complete deterministic command IR paired with a **lossless S-expression display projection (`Lino-S`)**, leaving all geometry math, snap invariants, and rendering strictly inside the client-side engine.
 
 ### Explicit v1 Non-Goals (with Rationale)
 
@@ -37,14 +37,14 @@ Non-technical AEC stakeholders do **not** buy or want to learn a new symbolic la
 
 ### Unified Kill / Pivot Gates
 
-- **ML Pivot Gate:** If distilled `Qwen3-1.7B` remains **`< 65.0%`** execution-verified match on `golden_eval.jsonl` (`n=150`) after one `Kimi-K2.5` paraphrased distillation + hyperparameter pass, escalate to `Qwen3-4B` as the primary WebGPU target (or restrict v1 auto-execution to `redline` + `level1_rule_router`).
+- **ML Pivot Gate:** If distilled `Qwen3-1.7B` remains **`< 65.0%`** execution-verified match on `golden_eval.jsonl` (`n=150`) after Run 1 diagnostics + targeted Run 2 pass, escalate to `Qwen3-4B` as the primary WebGPU target (or restrict v1 auto-execution to `redline` + `level1_rule_router`).
 - **Product Kill Gate:** If pilot users show **`< 50%`** task completion in under `2 min` OR **`> 30%`** drop-off on the opt-in WebGPU weight download prompt, ship v1 as Level-0 deterministic commands plus direct-manipulation drafting/redline tools and restrict WebGPU AI to opt-in workstation mode.
 
 ### Steelmanned Dissent & Decider Resolutions
 
 | Dissent / Tension | Evidence | Decider Call Accepted |
 | :--- | :--- | :--- |
-| **`341 kB` shell claim vs. `7.88 MB` WASM + `1.1–2.4 GB` weights** | Bundling `libredwg-web.wasm` and local LLM weights breaks a blanket "under 350 kB" pitch. | Publish a **Two-Tier Footprint** everywhere: Instant Core (`341.13 kB` shell + lazy `7.88 MB` WASM, works with zero AI download) vs. Opt-In WebGPU AI (`~1.1–2.4 GB` cached once). |
+| **`341 kB` shell claim vs. `7.88 MB` WASM + `1.1–2.4 GB` weights** | Bundling `libredwg-web.wasm` and local LLM weights breaks a blanket "under 350 kB" pitch. | Publish a **Two-Tier Footprint** everywhere: Instant Core (`343.27 kB` raw / `102.07 kB` gz shell + lazy `7.88 MB` raw / `2.03 MB` gz WASM, works with zero AI download) vs. Opt-In WebGPU AI (`~1.1–2.4 GB` cached once). |
 | **SVG `<= 5,000`-entity cap vs. heavy sheet drafting** | Large civil submittals exceed 5k SVG DOM nodes and drop below 30 fps. | Keep SVG for v1 review/light drafting, avoiding premature WebGL2 + WebGPU VRAM contention; stage `Canvas2D + rbush` (`5k–30k`) before `WebGL2` (`> 30k`). |
 | **Corporate laptops without WebGPU** | Many locked-down AEC laptops lack WebGPU or carry only 8 GB unified memory. | Deterministic Level-0 + direct canvas editing stay 100% functional with zero GPU; optional workstation Ollama (`localhost:11434`) or deferred HTTPS gateway remain opt-in. |
 | **`.PDF`/`.SVG` handoff vs. binary `.dwg` write-back** | Designers want round-tripped `.dwg` files back from reviewers. | Ship commented `.PDF`/`.SVG` review handoffs today to validate the `~70–80%` non-CAD reviewer wedge immediately; add ASCII `.DXF` export next in Phase 1. |
@@ -57,7 +57,7 @@ Non-technical AEC stakeholders do **not** buy or want to learn a new symbolic la
 flowchart LR
     NL["Plain-English Prompt\n(or Direct UI Action)"] --> L0["Level-0 / ADK Triage\n(Guardrails L1/L2, 0 tok)"]
     L0 -->|"Exact / Stub / Injection"| Val["Fail-Closed Validator\n(src/engine/validator.ts)"]
-    L0 -->|"NL / Multi-Step"| LLM["Qwen3-1.7B / 4B (WebGPU)\nor Kimi-K2.5 (Offline Distill / Opt-In)"]
+    L0 -->|"NL / Multi-Step"| LLM["Qwen3-1.7B / 4B (WebGPU)\nor Optional Edge Gateway (Deferred)"]
     LLM -->|"Lino-IR v1.0.0 JSON\n(Frozen Wire Contract)"| Val
     Val -->|"Invalid (max 1 retry)"| LLM
     Val -->|"Valid + L4 HITL Gate"| Kernel["Pure Deterministic Kernel\n(SceneGraph, ReviewPin[])"]
@@ -78,8 +78,8 @@ flowchart LR
 
 | Option | Termination & Safety | Token / Latency Profile | Ecosystem & Decoding Fit | Crossover Threshold (When It Beats Option A) |
 | :--- | :--- | :--- | :--- | :--- |
-| **A. Chosen: `Lino-IR` JSON v1.0.0 wire + lossless `Lino-S` receipt & Phase-2 RFC** | Strictly bounded non-Turing AST; zero `eval`/loops/FS/net. | Prompt `P99=344` tok; ground-truth minified JSON `P50=54 / P90=74 / P99=87` tok. | Native fit for Qwen3/Kimi JSON pretraining, `response_format: json_object`, and XGrammar. | **Default v1 winner** — zero risk to upcoming GPU QLoRA run and immediate readability via `Lino-S` receipts. |
-| **B. Raw S-expression wire emitted directly by Qwen3/Kimi** | Same non-Turing AST once parsed with bounded parser. | Example `eval_0036`: `196` chars vs. `288` chars JSON (`-31.9%` chars; BPE savings unmeasured). | Requires custom GBNF/CFG grammar; fights JSON pretraining priors. | **Flips to winner ONLY if** Gate 0 Qwen3 BPE saves **`>= 20%`** P90 output tokens **AND** Phase-2 2×2 ablation cuts decode-stage P95 **`>= 20%`** (`p < 0.01`) with non-inferior exec match (`Δexec >= 0 pp`, 95% CI LB `>= -2.0 pp`) and `>= 95%` schema validity. |
+| **A. Chosen: `Lino-IR` JSON v1.0.0 wire + lossless `Lino-S` receipt & Phase-2 RFC** | Strictly bounded non-Turing AST; zero `eval`/loops/FS/net. | Prompt `P99=344` tok; ground-truth minified JSON `P50=54 / P90=74 / P99=87` tok. | Native fit for `Qwen3` JSON pretraining, `response_format: json_object`, and XGrammar. | **Default v1 winner** — zero risk to upcoming GPU QLoRA run and immediate readability via `Lino-S` receipts. |
+| **B. Raw S-expression wire emitted directly by `Qwen3`** | Same non-Turing AST once parsed with bounded parser. | Example `eval_0036`: `196` chars vs. `288` chars JSON (`-31.9%` chars; BPE savings unmeasured). | Requires custom GBNF/CFG grammar; fights JSON pretraining priors. | **Flips to winner ONLY if** Gate 0 Qwen3 BPE saves **`>= 20%`** P90 output tokens **AND** Phase-2 2×2 ablation cuts decode-stage P95 **`>= 20%`** (`p < 0.01`) with non-inferior exec match (`Δexec >= 0 pp`, 95% CI LB `>= -2.0 pp`) and `>= 95%` schema validity. |
 | **C. Turing-complete JS/WASM CAD macro sandbox generated by LLM** | Unbounded runtime without Worker fuel/memory watchdog; high injection surface. | High token overhead for boilerplate loops and error handling; frequent hallucinated APIs. | Weak constrained decoding; hard to diff for non-CAD reviewers. | **Flips to winner ONLY if** **`> 30%`** of audited real AEC workflows strictly require loops, recursion, or parametric constraint solvers (deployed inside isolated Worker with hard fuel/RAM limits). |
 | **D. Direct LLM SVG / WebGL vertex generation** | Destroys semantic layer/entity/OSNAP/DXF structure; invalid paths easy to emit. | Inflates output **`10–100×`** (hundreds/thousands of vertices per edit). | Unusable for CAD precision editing or audit diffs. | **Never wins for CAD drafting/review** — disqualified structurally. |
 
@@ -276,7 +276,7 @@ Because `Lino-IR v1.0.0` mixes `snake_case` envelope keys and `camelCase` argume
 1. **Freeze `Lino-IR v1.0.0` JSON for the Upcoming Hosted-GPU QLoRA Run:**
    - Do **not** switch wire syntax prior to establishing real `Qwen3-1.7B`/`4B` GPU baselines. Keeping JSON-IR preserves model JSON pretraining priors, constrained decoding (`response_format: json_object` / XGrammar), and continuity with zero-leakage `ml/data/golden_eval.jsonl` (`n=150`, 0% scene/prompt overlap, 2 held-out OOD templates).
 2. **Lift-vs-Cost Evaluation Ladder (incl. Upper-Bound Ceiling):**
-   - Benchmark strictly on identical `golden_eval.jsonl` (`n=150`): `level0_keyword` (`24.7% [18.5, 32.1]`) -> `level1_rule_router` (**`34.7% [27.5, 42.6]`**, measured) -> `Qwen3-1.7B` QLoRA (`target >= 80.0%`, `$0.00/call`, pending GPU) -> `Qwen3-4B` QLoRA (`target >= 86.0%`, `$0.00/call`, pending GPU) -> **`Kimi-K2.5` Teacher Oracle / Human Agreement Ceiling** *(est. `$0.20–$0.60/1k` calls; defines practical headroom before investing further tuning cycles)*.
+   - Benchmark strictly on identical `golden_eval.jsonl` (`n=150`): `level0_keyword` (`24.7% [18.5, 32.1]`) -> `level1_rule_router` (**`34.7% [27.5, 42.6]`**, measured) -> `Qwen3-1.7B` Run 1 (**`76.0% [68.6, 82.1]`**, `3` ep. / `297` steps, T4 CUDA; `drafting_multi = 39.1%`, silent wrong-geometry = `12.0%`) -> `Qwen3-1.7B` Run 2 (`target >= 80.0%`) -> `Qwen3-4B` QLoRA (`target >= 86.0%`) -> **Human Agreement Ceiling** *(est. `$0.20–$0.60/1k` calls; defines practical headroom before investing further tuning cycles)*.
 3. **Measured `level1_rule_router` Failure Taxonomy (`98 / 150` Misses):**
 
 | Failure Bucket | Count | % of Misses | Root Cause |
@@ -309,12 +309,12 @@ flowchart LR
     Z3 --> Z4["Zone 4: Trusted Fail-Closed Core\n(Strict Schema + Bounds + HITL + Atomic Kernel)"]
 ```
 
-- **Guaranteed Termination & Resource Watchdogs:** Zero `eval`, loops, recursion, lambdas, conditionals, filesystem, or network primitives exist in `Lino-IR` or `Lino-S`. Once `v1.0.1` `maxCreatedEntitiesPerBatch <= 250` lands, worst-case execution time is strictly bounded by `O(maxCommands × (|E| + maxCreated))`. Binary `.dwg` WASM imports add a file-size & Worker execution timeout watchdog (always calling `dwg_free()`).
+- **Guaranteed Termination & Resource Watchdogs:** Zero `eval`, loops, recursion, lambdas, conditionals, filesystem, or network primitives exist in `Lino-IR` or `Lino-S`. TS enforces `MAX_CREATED_ENTITIES_PER_BATCH = 250` **post-loop** (`src/engine/cadEngine.ts:614-679`); moving it mid-loop and mirroring in `ml/lino_ml/engine.py` are tracked P0 in [`TODO.md`](TODO.md). Binary `.dwg` WASM imports add a file-size & Worker execution timeout watchdog (always calling `dwg_free()`).
 - **Injection, Key-Smuggling & Output Escaping:** Drawing text strips control/bidi chars (`\u202a–\u202e`, `\u2066–\u2069`), `<`/`>`, secrets, and override phrases before entering `<SCENE_DATA>`. Strict JSON Schema 2020-12 (`additionalProperties: false` in `v1.0.1`) blocks smuggled keys, `Lino-S` string escaping prevents forged parens/keywords in receipts, and **all untrusted drawing/pin strings are strictly XML/HTML/SVG-escaped** in viewport rendering and `.SVG`/`.PDF` exports.
 - **Zero Raw CAD Egress, Origin Allowlists & CSP:** Raw `.dwg`/`.dxf` bytes never leave browser memory. Configure CSP `connect-src` allowlists strictly to pinned origins (`http://localhost:11434` / `127.0.0.1:11434` local Ollama, trusted weight host/R2 bucket, and consented deferred edge gateway).
-- **Edge Gateway Quotas, Spend Caps & Circuit Breakers:** Deferred `cloudflare/worker.ts` (`Kimi-K2.5`) enforces CORS origin allowlist (`403`), constant-time Bearer auth (`401`/`503`), `<= 8 KB` payload cap (`413`), raw `.dwg`/`.dxf` rejection (`400`), `max_tokens <= 512`, and fail-closed per-actor/IP sliding-window quotas + daily spend-cap hook (`429` exceeded, `503` limiter fault). Client `AdkCircuitBreaker` trips after **`2` consecutive transport faults** with a **`60 s` cooldown** and **`25 s` total cascade deadline**.
+- **Edge Gateway Quotas, Spend Caps & Circuit Breakers:** Deferred `cloudflare/worker.ts` (model-agnostic) has CORS allowlist (`403`), raw `.dwg`/`.dxf` rejection (`400`), and `max_tokens <= 512`; **open P0 hardening blockers** (length-leak in `timingSafeEqual`, unauth `GET /weights/:file`, byte-limit ordering, unbound `checkQuota`, upstream timeout) are tracked in [`SECURITY_AND_PRIVACY.md`](SECURITY_AND_PRIVACY.md). Client `AdkCircuitBreaker` trips after **`2` consecutive transport faults** with a **`60 s` cooldown** and **`25 s` total cascade deadline**.
 - **Fail-Closed Mutations & Capability-Bound HITL:** Destructive commands (`delete_entities`, `delete_pins`), exports (`prepare_export`, `required: true` in schema with UI/prompt default `false`), layer unlocks (`locked: false` in `v1.0.1`), and low-confidence plans require explicit human approval via a **batch-SHA-256-bound capability** in `v1.0.1` (tested with negative authZ/bypass tests), with zero partial mutations on rejection.
-- **Allowlist Redaction, Retention TTL & 1-Click Wipeout:** Trace exports apply **allowlist-based field redaction** (scrubbing `author` PII, API keys, and emails), cap the local ring buffer at **`200` entries** with a **`7`-day session TTL** (`retention_ttl_days: 90` on distilled corpora), and expose a **1-click wipeout hook (`purgeWorkspaceData()`)** clearing traces, cached WebGPU weights, and local workspace caches.
+- **Allowlist Redaction, Retention TTL & 1-Click Wipeout:** Trace exports apply **allowlist-based field redaction** (scrubbing `author` PII, API keys, and emails), cap the local ring buffer at **`200` entries** with **`retentionTtlDays: 90`** in `schema/lino-trace.v1.json:9` *(zero auto-eviction code runs today)*, and `purgeWorkspaceData()` (`src/adk/harness.ts:487`, UI button wiring tracked P0 in [`UX_AND_ACCESSIBILITY.md`](UX_AND_ACCESSIBILITY.md)) clearing traces, cached WebGPU weights, and local workspace caches.
 
 ---
 
